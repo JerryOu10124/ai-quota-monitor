@@ -257,8 +257,9 @@ function New-FlyoutWindow {
           <StackPanel Margin="11,8,11,10">
             <Grid Margin="0,0,0,8">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="20" Height="20" CornerRadius="6" Background="#122A22" BorderBrush="#1C4638" BorderThickness="1" Margin="0,0,7,0">
-                  <Path Data="M8,6L2,12L8,18M16,6L22,12L16,18" Stroke="#34D399" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="11" Height="11" Stretch="Uniform"/>
+                <Border Width="22" Height="22" CornerRadius="6" Background="#122A22" BorderBrush="#1C4638" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M 22.2819,9.8211 a 5.9847,5.9847 0 0 0 -0.5157,-4.9108 6.0462,6.0462 0 0 0 -6.5098,-2.9 A 6.0651,6.0651 0 0 0 4.9807,4.1818 a 5.9847,5.9847 0 0 0 -3.9977,2.9 6.0462,6.0462 0 0 0 0.7427,7.0966 5.98,5.98 0 0 0 0.511,4.9107 6.051,6.051 0 0 0 6.5146,2.9001 A 5.9847,5.9847 0 0 0 13.2599,24 a 6.0557,6.0557 0 0 0 5.7718,-4.2058 5.9894,5.9894 0 0 0 3.9977,-2.9001 6.0557,6.0557 0 0 0 -0.7475,-7.0729 z m -9.022,12.6081 a 4.4755,4.4755 0 0 1 -2.8764,-1.0408 l 0.1419,-0.0804 4.7783,-2.7582 a 0.7948,0.7948 0 0 0 0.3927,-0.6813 v -6.7369 l 2.02,1.1686 a 0.071,0.071 0 0 1 0.038,0.052 v 5.5826 a 4.504,4.504 0 0 1 -4.4945,4.4944 z m -9.6607,-4.1254 a 4.4708,4.4708 0 0 1 -0.5346,-3.0137 l 0.142,0.0852 4.783,2.7582 a 0.7712,0.7712 0 0 0 0.7806,0 l 5.8428,-3.3685 v 2.3324 a 0.0804,0.0804 0 0 1 -0.0332,0.0615 L 9.74,19.9502 a 4.4992,4.4992 0 0 1 -6.1408,-1.6464 z M 2.3408,7.8956 a 4.485,4.485 0 0 1 2.3655,-1.9728 V 11.6 a 0.7664,0.7664 0 0 0 0.3879,0.6765 l 5.8144,3.3543 -2.0201,1.1685 a 0.0757,0.0757 0 0 1 -0.071,0 l -4.8303,-2.7865 A 4.504,4.504 0 0 1 2.3408,7.872 z m 16.5963,3.8558 L 13.1038,8.364 15.1192,7.2 a 0.0757,0.0757 0 0 1 0.071,0 l 4.8303,2.7913 a 4.4944,4.4944 0 0 1 -0.6765,8.1042 v -5.6772 a 0.79,0.79 0 0 0 -0.407,-0.667 z m 2.0107,-3.0231 l -0.142,-0.0852 -4.7735,-2.7818 a 0.7759,0.7759 0 0 0 -0.7854,0 L 9.409,9.2297 V 6.8974 a 0.0662,0.0662 0 0 1 0.0284,-0.0615 l 4.8303,-2.7866 a 4.4992,4.4992 0 0 1 6.6802,4.66 z M 8.3065,12.863 l -2.02,-1.1638 a 0.0804,0.0804 0 0 1 -0.038,-0.0567 V 6.0742 a 4.4992,4.4992 0 0 1 7.3757,-3.4537 l -0.142,0.0805 L 8.704,5.459 a 0.7948,0.7948 0 0 0 -0.3927,0.6813 z m 1.0976,-2.3654 l 2.602,-1.4998 2.6069,1.4998 v 2.9994 l -2.5974,1.4997 -2.6067,-1.4997 z"
+                        Fill="#34D399" Width="13.5" Height="13.5" Stretch="Uniform"/>
                 </Border>
                 <TextBlock Text="ChatGPT" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
                 <TextBlock x:Name="CxAge" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>
@@ -331,8 +332,18 @@ function New-FlyoutWindow {
           <StackPanel Margin="11,8,11,10">
             <Grid Margin="0,0,0,8">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="20" Height="20" CornerRadius="6" Background="#102436" BorderBrush="#1A4261" BorderThickness="1" Margin="0,0,7,0">
-                  <Path Data="M12,2L2,7L12,12L22,7L12,2M2,17L12,22L22,17M2,12L12,17L22,12" Stroke="#38BDF8" StrokeThickness="1.8" StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform"/>
+                <Border Width="22" Height="22" CornerRadius="6" Background="#102235" BorderBrush="#1E3F60" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M 19.94,20.59 C 21.03,21.41 22.67,20.86 21.17,19.36 C 16.67,15 17.62,3 12.03,3 C 6.44,3 7.39,15 2.89,19.36 C 1.25,21 3.03,21.41 4.12,20.59 C 8.35,17.73 8.07,12.68 12.03,12.68 C 15.99,12.68 15.71,17.73 19.94,20.59 Z"
+                        Width="13.5" Height="13.5" Stretch="Uniform">
+                    <Path.Fill>
+                      <LinearGradientBrush StartPoint="0,0.8" EndPoint="1,0.2">
+                        <GradientStop Color="#EA4335" Offset="0"/>
+                        <GradientStop Color="#FBBC05" Offset="0.32"/>
+                        <GradientStop Color="#34A853" Offset="0.62"/>
+                        <GradientStop Color="#4285F4" Offset="1"/>
+                      </LinearGradientBrush>
+                    </Path.Fill>
+                  </Path>
                 </Border>
                 <TextBlock Text="Antigravity" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
                 <TextBlock x:Name="AgAge" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>
@@ -409,8 +420,17 @@ function New-FlyoutWindow {
           <StackPanel Margin="11,8,11,10">
             <Grid Margin="0,0,0,6">
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <Border Width="20" Height="20" CornerRadius="6" Background="#1D1A38" BorderBrush="#352E69" BorderThickness="1" Margin="0,0,7,0">
-                  <Path Data="M2,7C2,5.89 2.89,5 4,5H20C21.11,5 22,5.89 22,7V17C22,18.11 21.11,19 20,19H4C2.89,19 2,18.11 2,17V7M2,10H22" Stroke="#A78BFA" StrokeThickness="1.8" Width="11" Height="11" Stretch="Uniform"/>
+                <Border Width="22" Height="22" CornerRadius="6" Background="#161D3A" BorderBrush="#2C3C78" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M48.8354 10.0479C48.3232 9.79199 48.1025 10.2798 47.8032 10.5278C47.7007 10.6079 47.6143 10.7119 47.5273 10.8076C46.7793 11.624 45.9048 12.1597 44.7622 12.0957C43.0923 12 41.666 12.5356 40.4058 13.8398C40.1377 12.2319 39.2476 11.272 37.8926 10.6558C37.1836 10.3359 36.4668 10.0156 35.9702 9.31982C35.6235 8.82373 35.5293 8.27197 35.356 7.72754C35.2456 7.3999 35.1353 7.06396 34.7651 7.00781C34.3633 6.94385 34.2056 7.2876 34.0479 7.57568C33.418 8.75195 33.1733 10.0479 33.1973 11.3599C33.2524 14.312 34.4736 16.6641 36.8999 18.3359C37.1758 18.5278 37.2466 18.7197 37.1597 19C36.9946 19.5757 36.7974 20.1357 36.624 20.7119C36.5137 21.0801 36.3486 21.1597 35.9624 21C34.6309 20.4321 33.481 19.5918 32.4644 18.5757C30.7393 16.8721 29.1792 14.9917 27.2334 13.52C26.7764 13.1758 26.3193 12.856 25.8467 12.5518C23.8618 10.584 26.1069 8.96777 26.627 8.77588C27.1704 8.57568 26.8159 7.8877 25.0591 7.896C23.3022 7.90381 21.6953 8.50391 19.647 9.30371C19.3477 9.42383 19.0322 9.51172 18.7095 9.58398C16.8501 9.22363 14.9199 9.14355 13.0645 9.40771C10.7412 9.73975 8.77344 10.7476 7.15039 12.4316C4.85156 14.8159 3.25977 17.6562 2.61816 20.9521C1.93555 24.4482 2.37891 27.8 3.87109 31.0483C5.43164 34.4082 7.74707 37.1763 10.8223 39.3521C13.9121 41.5356 17.3828 42.7119 21.2344 42.8799C23.5918 42.9839 25.9648 42.6641 28.3223 41.9277C29.7461 41.4878 31.1074 40.896 32.417 40.1519C33.3242 39.6396 34.2236 39.7598 35.123 40.1919C36.2109 40.7119 37.3145 41.208 38.4102 41.7197C39.4668 42.208 40.3574 42.0156 41.0762 41.1357C41.7637 40.2876 42.459 39.4316 43.1465 38.5757C43.5244 38.1035 43.4614 37.6719 43.1074 37.2397C42.4277 36.4077 41.748 35.5679 41.0527 34.7358C40.6426 34.2397 40.6826 33.8398 41.0928 33.4556C42.8105 31.8555 44.1797 29.9839 45.1953 27.8477C46.6016 24.8955 47.168 21.7275 46.9043 18.4556C46.8574 17.896 46.8027 17.3359 46.748 16.7837C46.668 15.8955 46.9795 15.3516 47.7812 15.0078C48.5195 14.6875 49.2578 14.3594 49.9961 14.0317C50.2285 13.9277 50.1582 13.5679 49.9961 13.4399C48.7188 12.4399 48.2461 11.2397 48.8354 10.0479Z"
+                        Width="15" Height="15" Stretch="Uniform">
+                    <Path.Fill>
+                      <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#60A5FA" Offset="0"/>
+                        <GradientStop Color="#4D6BFE" Offset="0.65"/>
+                        <GradientStop Color="#818CF8" Offset="1"/>
+                      </LinearGradientBrush>
+                    </Path.Fill>
+                  </Path>
                 </Border>
                 <TextBlock Text="DeepSeek" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
                 <TextBlock x:Name="DsKeySourceText" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>

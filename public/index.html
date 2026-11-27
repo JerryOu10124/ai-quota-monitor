@@ -72,6 +72,14 @@
     .card-inner { padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+    .brand-badge {
+      width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: 1px solid var(--border);
+    }
+    .brand-gpt { background: #122a22; border-color: #1c4638; }
+    .brand-agy { background: #102235; border-color: #1e3f60; }
+    .brand-ds  { background: #161d3a; border-color: #2c3c78; }
     .age { font-size: 11px; color: var(--dim); font-weight: 400; }
     .tags { display: flex; gap: 5px; }
     .tag {
@@ -147,7 +155,12 @@
         <div class="accent-line accent-codex"></div>
         <div class="card-inner">
           <div class="card-head">
-            <div class="card-title"><span class="dot" style="background:#34d399"></span>ChatGPT <span id="cxAge" class="age"></span></div>
+            <div class="card-title">
+              <span class="brand-badge brand-gpt">
+                <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="#34d399"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>
+              </span>
+              ChatGPT <span id="cxAge" class="age"></span>
+            </div>
             <div class="tags"><span id="cxSrc" class="tag ok">官方精确</span><span id="cxPlan" class="tag">PLUS</span></div>
           </div>
           <div id="cxRows" class="bento-two"></div>
@@ -158,7 +171,12 @@
         <div class="accent-line accent-agy"></div>
         <div class="card-inner">
           <div class="card-head">
-            <div class="card-title"><span class="dot" style="background:#38bdf8"></span>Antigravity <span id="agAge" class="age"></span></div>
+            <div class="card-title">
+              <span class="brand-badge brand-agy">
+                <svg viewBox="0 0 24 24" width="13.5" height="13.5"><defs><linearGradient id="agyBrandGrad" x1="0%" y1="80%" x2="100%" y2="20%"><stop offset="0%" stop-color="#EA4335"/><stop offset="32%" stop-color="#FBBC05"/><stop offset="62%" stop-color="#34A853"/><stop offset="100%" stop-color="#4285F4"/></linearGradient></defs><path fill="url(#agyBrandGrad)" d="M19.94 20.59c1.09.82 2.73.27 1.23-1.23C16.67 15 17.62 3 12.03 3S7.39 15 2.89 19.36c-1.64 1.64.14 2.05 1.23 1.23c4.23-2.86 3.95-7.91 7.91-7.91s3.68 5.05 7.91 7.91"/></svg>
+              </span>
+              Antigravity <span id="agAge" class="age"></span>
+            </div>
             <div class="tags"><span id="agSrc" class="tag accent">官方精确</span><span id="agPlan" class="tag">AI Pro</span></div>
           </div>
           <div id="agRows" class="bento-two"></div>
@@ -170,7 +188,12 @@
         <div class="accent-line accent-ds"></div>
         <div class="card-inner">
           <div class="card-head">
-            <div class="card-title"><span class="dot" style="background:#a78bfa"></span>DeepSeek <span id="dsSrc" class="age"></span></div>
+            <div class="card-title">
+              <span class="brand-badge brand-ds">
+                <svg viewBox="0 0 50 50" width="15" height="15"><defs><linearGradient id="dsBrandGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#60A5FA"/><stop offset="65%" stop-color="#4D6BFE"/><stop offset="100%" stop-color="#818CF8"/></linearGradient></defs><path fill="url(#dsBrandGrad)" d="M48.8354 10.0479C48.3232 9.79199 48.1025 10.2798 47.8032 10.5278C47.7007 10.6079 47.6143 10.7119 47.5273 10.8076C46.7793 11.624 45.9048 12.1597 44.7622 12.0957C43.0923 12 41.666 12.5356 40.4058 13.8398C40.1377 12.2319 39.2476 11.272 37.8926 10.6558C37.1836 10.3359 36.4668 10.0156 35.9702 9.31982C35.6235 8.82373 35.5293 8.27197 35.356 7.72754C35.2456 7.3999 35.1353 7.06396 34.7651 7.00781C34.3633 6.94385 34.2056 7.2876 34.0479 7.57568C33.418 8.75195 33.1733 10.0479 33.1973 11.3599C33.2524 14.312 34.4736 16.6641 36.8999 18.3359C37.1758 18.5278 37.2466 18.7197 37.1597 19C36.9946 19.5757 36.7974 20.1357 36.624 20.7119C36.5137 21.0801 36.3486 21.1597 35.9624 21C34.6309 20.4321 33.481 19.5918 32.4644 18.5757C30.7393 16.8721 29.1792 14.9917 27.2334 13.52C26.7764 13.1758 26.3193 12.856 25.8467 12.5518C23.8618 10.584 26.1069 8.96777 26.627 8.77588C27.1704 8.57568 26.8159 7.8877 25.0591 7.896C23.3022 7.90381 21.6953 8.50391 19.647 9.30371C19.3477 9.42383 19.0322 9.51172 18.7095 9.58398C16.8501 9.22363 14.9199 9.14355 13.0645 9.40771C10.7412 9.73975 8.77344 10.7476 7.15039 12.4316C4.85156 14.8159 3.25977 17.6562 2.61816 20.9521C1.93555 24.4482 2.37891 27.8 3.87109 31.0483C5.43164 34.4082 7.74707 37.1763 10.8223 39.3521C13.9121 41.5356 17.3828 42.7119 21.2344 42.8799C23.5918 42.9839 25.9648 42.6641 28.3223 41.9277C29.7461 41.4878 31.1074 40.896 32.417 40.1519C33.3242 39.6396 34.2236 39.7598 35.123 40.1919C36.2109 40.7119 37.3145 41.208 38.4102 41.7197C39.4668 42.208 40.3574 42.0156 41.0762 41.1357C41.7637 40.2876 42.459 39.4316 43.1465 38.5757C43.5244 38.1035 43.4614 37.6719 43.1074 37.2397C42.4277 36.4077 41.748 35.5679 41.0527 34.7358C40.6426 34.2397 40.6826 33.8398 41.0928 33.4556C42.8105 31.8555 44.1797 29.9839 45.1953 27.8477C46.6016 24.8955 47.168 21.7275 46.9043 18.4556C46.8574 17.896 46.8027 17.3359 46.748 16.7837C46.668 15.8955 46.9795 15.3516 47.7812 15.0078C48.5195 14.6875 49.2578 14.3594 49.9961 14.0317C50.2285 13.9277 50.1582 13.5679 49.9961 13.4399C48.7188 12.4399 48.2461 11.2397 48.8354 10.0479Z"/></svg>
+              </span>
+              DeepSeek <span id="dsSrc" class="age"></span>
+            </div>
             <div class="tags"><span id="dsTag" class="tag ok">可用</span><span id="dsCur" class="tag">CNY</span></div>
           </div>
           <div id="dsBody"></div>
