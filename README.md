@@ -24,7 +24,7 @@
 | 平台 | 展示内容 | 数据来源 | 零配置条件 |
 | :--- | :--- | :--- | :--- |
 | **ChatGPT (Codex)** | **5 小时 & 每周官方剩余 % + 精确重置倒计时** | 只读扫描 `~/.codex/sessions` 与 `archived_sessions` 最新快照 | 本机使用过 Codex CLI 即自动识别 |
-| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 点击刷新时无窗口静默通过 `agy` 官方 `statusLine` 同步（零模型 Token 消耗），支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即可点刷新同步 |
+| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 后台每 5 分钟静默隔离通过 `agy` 官方 `statusLine` 同步（零模型 Token 消耗），并支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即自动同步 |
 | **DeepSeek (DS)** | **官方账户总余额 / 充值余额 / 赠送余额** | 调用官方 `GET https://api.deepseek.com/user/balance` | 自动继承 Windows 环境变量 `DEEPSEEK_API_KEY` 或 `~/.deepseek/config.json`，也可在设置弹窗填写 |
 
 ---
@@ -87,6 +87,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 | `codexWarnRemainingPct` | `20` | ChatGPT / Antigravity 低剩余额度预警百分比（%） |
 | `refreshIntervalSec` | `60` | 界面自动轮询间隔（秒，最低 `15` 秒） |
 | `deepseekPollSec` | `300` | DeepSeek 余额接口缓存时间（秒，默认 5 分钟；点击手动刷新立即穿透） |
+| `antigravityOfficialPollSec` | `300` | Antigravity 官方百分比后台静默同步间隔（秒，默认 5 分钟；设为 `0` 关闭自动同步仅保留手动刷新） |
 | `uiMode` | `"pill"` | 默认视图模式：`pill`（显示桌面迷你胶囊）或 `flyout`（仅托盘 + 详情弹窗） |
 | `flyoutPinned` | `true` | 详情弹窗是否置顶显示 |
 | `antigravity.dataDir` | `""` | 可选：跨设备 Antigravity 用量归档目录（开启 `mergeCrossDevice` 后合并展示） |
@@ -97,7 +98,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 ### 刷新机制与交互
 
 - **每秒本地倒计时**：5 小时与每周重置倒计时每秒本地刷新，零请求开销。
-- **60 秒自动轮询**：自动读取最新 ChatGPT 会话快照、检查 DeepSeek 缓存并更新 Antigravity 状态（若官方重置时间已过，自动提示「官方待刷新」并回退本地推算）。
+- **60 秒自动轮询**：实时读取最新 ChatGPT 会话快照、按 5 分钟缓存更新 DeepSeek 与 Antigravity 官方百分比（Antigravity 在后台非阻塞静默同步，不卡界面；若官方重置时间已过，自动提示「官方待刷新」并回退本地推算）。
 - **手动点击「刷新」**：强制穿透所有缓存，实时查询 DeepSeek 余额并在后台静默触发 `agy` 隔离采集最新官方百分比。
 - **托盘与胶囊操作**：
   - 左键托盘图标 / 单击胶囊：展开或收起主面板；
@@ -128,7 +129,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 | Provider | Displayed Metrics | Source | Zero-Config Support |
 | :--- | :--- | :--- | :--- |
 | **ChatGPT (Codex)** | **5-hour & Weekly remaining % + exact reset countdown** | Read-only scan of `~/.codex/sessions` and `archived_sessions` | Works automatically if Codex CLI has been used locally |
-| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Isolated silent `agy` `statusLine` capture on manual refresh (zero model token cost) + optional cross-device archive merge | Click Refresh once `agy` CLI is signed in |
+| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Non-blocking isolated `agy` `statusLine` sync every 5 min in background (zero model token cost) + optional cross-device archive merge | Auto-syncs once `agy` CLI is signed in |
 | **DeepSeek (DS)** | **Total / Topped-up / Granted balance** | Official `GET https://api.deepseek.com/user/balance` | Auto-inherits `DEEPSEEK_API_KEY` env var (including Windows User env) or `~/.deepseek/config.json`, or configure in Settings |
 
 ---
@@ -186,6 +187,7 @@ Download the repository ZIP from GitHub, extract it to a folder (e.g. `D:\ai-quo
 - `codexWarnRemainingPct` (`20`): Low remaining quota warning threshold (%) for ChatGPT & Antigravity.
 - `refreshIntervalSec` (`60`): UI background poll interval in seconds (minimum `15`).
 - `deepseekPollSec` (`300`): DeepSeek API cache TTL in seconds (bypassed on manual Refresh).
+- `antigravityOfficialPollSec` (`300`): Background auto-sync interval for Antigravity official quota in seconds (set to `0` for manual-only).
 - `uiMode` (`"pill"` | `"flyout"`): Show floating Mini Capsule or tray + flyout only.
 - `antigravity.dataDir` & `mergeCrossDevice`: Optional path for merging cross-device Antigravity usage logs.
 
@@ -194,7 +196,7 @@ Download the repository ZIP from GitHub, extract it to a folder (e.g. `D:\ai-quo
 ### Refresh Model & Safety Guarantees
 
 - **1s local countdowns** with zero network or disk overhead.
-- **60s auto-poll** reads cached/local snapshots without spawning `agy`; expired official Antigravity buckets automatically fall back to local usage and display a stale indicator until refreshed.
+- **60s auto-poll** reads live ChatGPT snapshots, refreshes DeepSeek every 5 min, and schedules non-blocking background Antigravity official sync every 5 min (never blocking UI response; expired buckets automatically fall back to local usage and display a stale indicator until refreshed).
 - **Manual Refresh** bypasses caches to fetch live DeepSeek balance and triggers an isolated `agy` capture inside a temporary project-local directory under Win32 Job Object supervision (`KILL_ON_JOB_CLOSE`), writing **zero** files to `~/.codex` or `~/.gemini` and never exposing raw API keys in responses or logs.
 
 ---

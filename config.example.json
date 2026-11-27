@@ -5,7 +5,7 @@
   "codexWarnRemainingPct": 20,
   "refreshIntervalSec": 60,
   "deepseekPollSec": 300,
-  "antigravityOfficialPollSec": 600,
+  "antigravityOfficialPollSec": 300,
   "uiMode": "pill",
   "flyoutPinned": true,
   "pillX": null,
