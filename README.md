@@ -1,0 +1,204 @@
+# AI Quota Monitor
+
+[简体中文](#简体中文) | [English](#english)
+
+> Zero-dependency Windows native desktop AI quota & balance monitor for **ChatGPT (Codex CLI)**, **Antigravity (`agy` CLI)**, and **DeepSeek**.  
+> 零第三方 npm 依赖的 Windows 原生桌面 AI 额度与余额监控器，在一处实时掌握 **ChatGPT (Codex)**、**Antigravity** 与 **DeepSeek** 剩余余量。
+
+---
+
+## 简体中文
+
+### 核心特性
+
+- **原生黑曜石 Bento 浮窗（WPF Flyout）**：无浏览器标题栏、深色毛玻璃双列卡片，点击托盘图标即可从右下角丝滑弹出，支持拖动、置顶与设置保存。
+- **桌面迷你悬浮胶囊（Mini Capsule）**：超薄单行胶囊常驻屏幕角落，随时抬眼查看 `GPT / AGY / DS` 核心余量，单击展开完整面板。
+- **Tri-Arc AI 棱镜托盘图标**：三色弧形进度徽标（正常态三色棱镜 / 预警琥珀金 / 告急珊瑚红），鼠标悬停直显摘要，低额度自动气泡提醒。
+- **内置网页兜底面板**：访问本地 `http://127.0.0.1:18765` 即可使用与桌面端一致的深色仪表盘（支持 `macOS` / `Linux` 以 `--web` 模式运行）。
+- **真正零依赖 & 非侵入**：不依赖任何第三方 npm 包；严格只读 `~/.codex` 与 `~/.gemini`，Antigravity 官方同步全程通过隔离临时目录 + Win32 Job Object 执行。
+
+---
+
+### 数据来源与零配置能力
+
+| 平台 | 展示内容 | 数据来源 | 零配置条件 |
+| :--- | :--- | :--- | :--- |
+| **ChatGPT (Codex)** | **5 小时 & 每周官方剩余 % + 精确重置倒计时** | 只读扫描 `~/.codex/sessions` 与 `archived_sessions` 最新快照 | 本机使用过 Codex CLI 即自动识别 |
+| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 点击刷新时无窗口静默通过 `agy` 官方 `statusLine` 同步（零模型 Token 消耗），支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即可点刷新同步 |
+| **DeepSeek (DS)** | **官方账户总余额 / 充值余额 / 赠送余额** | 调用官方 `GET https://api.deepseek.com/user/balance` | 自动继承 Windows 环境变量 `DEEPSEEK_API_KEY` 或 `~/.deepseek/config.json`，也可在设置弹窗填写 |
+
+---
+
+### 安装方法（三种任选其一）
+
+#### 前置环境
+- **Windows 10 / 11**（含系统自带 PowerShell 5.1；浏览器网页模式支持 Windows / macOS / Linux）
+- **Node.js 18+**（推荐 20+，如未安装可执行 `winget install OpenJS.NodeJS.LTS`）
+
+#### 方式一：通过 `npx` 一键安装（推荐）
+
+直接从 GitHub 拉取并安装到 `%LOCALAPPDATA%\ai-quota-monitor`，自动创建“开始菜单”快捷方式并启动托盘程序（再次运行同一命令即可**无损升级**，自动保留原有 `config.json` 与 `data/`）：
+
+```powershell
+# 前提：本机已安装 Git（如未安装可用 winget install Git.Git，或改用下方“无 Git”命令）
+npx github:JerryOu10124/ai-quota-monitor
+```
+
+- **指定自定义安装目录**（例如装在 D 盘）：
+  ```powershell
+  npx github:JerryOu10124/ai-quota-monitor --dir D:\ai-quota-monitor
+  ```
+- **台式机 / 电脑没有安装 Git 时（直接拉取压缩包）**：
+  ```powershell
+  npx https://github.com/JerryOu10124/ai-quota-monitor/archive/refs/heads/main.tar.gz
+  ```
+- **仅启动网页版仪表盘**（Windows / macOS / Linux 通用）：
+  ```bash
+  npx github:JerryOu10124/ai-quota-monitor --web
+  ```
+- **常用 CLI 参数**：
+  - `--dir <路径>`：指定安装目录（默认 `%LOCALAPPDATA%\ai-quota-monitor`）
+  - `--no-launch`：仅安装/更新文件，暂不自动启动
+  - `--no-shortcut`：不创建开始菜单快捷方式
+
+#### 方式二：`git clone` 部署（适合需要改代码或随时 `git pull`）
+
+```powershell
+git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monitor
+```
+
+克隆完成后直接双击 **`D:\ai-quota-monitor\start.vbs`** 即可静默启动（或双击 `start.bat`）。
+
+#### 方式三：下载 ZIP 压缩包
+
+在 GitHub 仓库页点击 **Code → Download ZIP**，解压到任意目录（例如 `D:\ai-quota-monitor`），双击 **`start.vbs`** 即可运行。
+
+---
+
+### 配置说明
+
+首次运行后会自动在程序目录生成 `config.json`（已被 `.gitignore` 忽略）。绝大多数设置都可以直接点击面板右上角 **齿轮图标（设置）** 在界面里完成并保存：
+
+| 配置项 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `port` | `18765` | 本地服务端监听端口（仅绑定 `127.0.0.1`） |
+| `deepseekApiKey` | `""` | DeepSeek API Key；留空时自动依次读取 `DEEPSEEK_API_KEY`（进程/Windows 用户环境变量）与 `~/.deepseek/config.json` |
+| `deepseekLowBalance` | `10` | DeepSeek 低余额预警阈值（元） |
+| `codexWarnRemainingPct` | `20` | ChatGPT / Antigravity 低剩余额度预警百分比（%） |
+| `refreshIntervalSec` | `60` | 界面自动轮询间隔（秒，最低 `15` 秒） |
+| `deepseekPollSec` | `300` | DeepSeek 余额接口缓存时间（秒，默认 5 分钟；点击手动刷新立即穿透） |
+| `uiMode` | `"pill"` | 默认视图模式：`pill`（显示桌面迷你胶囊）或 `flyout`（仅托盘 + 详情弹窗） |
+| `flyoutPinned` | `true` | 详情弹窗是否置顶显示 |
+| `antigravity.dataDir` | `""` | 可选：跨设备 Antigravity 用量归档目录（开启 `mergeCrossDevice` 后合并展示） |
+| `antigravity.fiveHourCapUsd` / `weeklyCapUsd` | `0` | 可选：当官方额度未同步或已过期时的本地参考上限（美元） |
+
+---
+
+### 刷新机制与交互
+
+- **每秒本地倒计时**：5 小时与每周重置倒计时每秒本地刷新，零请求开销。
+- **60 秒自动轮询**：自动读取最新 ChatGPT 会话快照、检查 DeepSeek 缓存并更新 Antigravity 状态（若官方重置时间已过，自动提示「官方待刷新」并回退本地推算）。
+- **手动点击「刷新」**：强制穿透所有缓存，实时查询 DeepSeek 余额并在后台静默触发 `agy` 隔离采集最新官方百分比。
+- **托盘与胶囊操作**：
+  - 左键托盘图标 / 单击胶囊：展开或收起主面板；
+  - 右键托盘 / 右键胶囊：支持 **切换迷你胶囊**、**窗口置顶**、**立即刷新全部**、**开机自启动**、**浏览器打开网页版**、**退出**。
+
+---
+
+### 升级与隐私安全
+
+- **无损升级**：`npx` 方式重新执行安装命令（或 `git clone` 方式执行 `git pull` 后重启）即可升级程序代码，原有 `config.json` 与 `data/` 不会被覆盖。
+- **隐私与边界**：仅监听 `127.0.0.1`，Key 永不在接口响应或日志中回显；跨设备归档异常与本地状态完全隔离，不破坏任何外部 CLI 配置或日志目录。
+
+---
+
+## English
+
+### Highlights
+
+- **Native Obsidian Bento Flyout (Windows WPF)**: Frameless dark smoked-glass panel with two-column quota tiles, smooth positioning, drag-and-drop, pin-on-top, and built-in Settings dialog.
+- **Draggable Mini Capsule**: Compact single-row floating pill displaying live `GPT / AGY / DS` remaining percentages and balance at a glance.
+- **Tri-Arc AI Prism Tray Icon**: Supersampled transparent tray badge (Emerald/Cyan/Violet in normal state, Amber on warning, Crimson on critical/offline) with hover summary and low-quota balloon alerts.
+- **Zero-Dependency & Local Web Fallback**: Pure Node.js ESM (`>=18`) + Windows PowerShell/WPF + vanilla HTML/CSS/JS. No third-party npm packages required. Cross-platform web mode available via `--web`.
+
+---
+
+### Data Sources & Zero-Config Setup
+
+| Provider | Displayed Metrics | Source | Zero-Config Support |
+| :--- | :--- | :--- | :--- |
+| **ChatGPT (Codex)** | **5-hour & Weekly remaining % + exact reset countdown** | Read-only scan of `~/.codex/sessions` and `archived_sessions` | Works automatically if Codex CLI has been used locally |
+| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Isolated silent `agy` `statusLine` capture on manual refresh (zero model token cost) + optional cross-device archive merge | Click Refresh once `agy` CLI is signed in |
+| **DeepSeek (DS)** | **Total / Topped-up / Granted balance** | Official `GET https://api.deepseek.com/user/balance` | Auto-inherits `DEEPSEEK_API_KEY` env var (including Windows User env) or `~/.deepseek/config.json`, or configure in Settings |
+
+---
+
+### Installation
+
+#### Prerequisites
+- **Windows 10 / 11** for native WPF Flyout, Mini Capsule, and System Tray (macOS/Linux supported in `--web` dashboard mode)
+- **Node.js 18+** (20+ recommended; on Windows: `winget install OpenJS.NodeJS.LTS`)
+
+#### Option 1: One-Command `npx` Install from GitHub (Recommended)
+
+Installs runtime files into `%LOCALAPPDATA%\ai-quota-monitor`, adds a Start Menu shortcut, and starts the tray monitor immediately. Re-running upgrades in place while preserving your `config.json` and `data/`:
+
+```powershell
+# Requires Git installed (or use the tarball URL below if Git is not installed)
+npx github:JerryOu10124/ai-quota-monitor
+```
+
+- **Custom install directory**:
+  ```powershell
+  npx github:JerryOu10124/ai-quota-monitor --dir D:\ai-quota-monitor
+  ```
+- **Without Git (direct GitHub tarball)**:
+  ```powershell
+  npx https://github.com/JerryOu10124/ai-quota-monitor/archive/refs/heads/main.tar.gz
+  ```
+- **Web-only / cross-platform mode (macOS / Linux / Windows)**:
+  ```bash
+  npx github:JerryOu10124/ai-quota-monitor --web
+  ```
+- **CLI Flags**: `--dir <path>`, `--no-launch`, `--no-shortcut`, `--web`, `-v / --version`, `-h / --help`.
+
+#### Option 2: `git clone`
+
+```powershell
+git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monitor
+```
+
+Double-click **`D:\ai-quota-monitor\start.vbs`** (or `start.bat`) to launch silently.
+
+#### Option 3: Download ZIP
+
+Download the repository ZIP from GitHub, extract it to a folder (e.g. `D:\ai-quota-monitor`), and double-click **`start.vbs`**.
+
+---
+
+### Configuration
+
+`config.json` is automatically initialized from `config.example.json` on first run and excluded from Git. Most options can be edited directly via the Settings gear button in the UI:
+
+- `port` (`18765`): Localhost-only (`127.0.0.1`) API & web server port.
+- `deepseekApiKey` (`""`): Optional override; leave blank to auto-inherit `DEEPSEEK_API_KEY` or `~/.deepseek/config.json`.
+- `deepseekLowBalance` (`10`): Low balance warning threshold.
+- `codexWarnRemainingPct` (`20`): Low remaining quota warning threshold (%) for ChatGPT & Antigravity.
+- `refreshIntervalSec` (`60`): UI background poll interval in seconds (minimum `15`).
+- `deepseekPollSec` (`300`): DeepSeek API cache TTL in seconds (bypassed on manual Refresh).
+- `uiMode` (`"pill"` | `"flyout"`): Show floating Mini Capsule or tray + flyout only.
+- `antigravity.dataDir` & `mergeCrossDevice`: Optional path for merging cross-device Antigravity usage logs.
+
+---
+
+### Refresh Model & Safety Guarantees
+
+- **1s local countdowns** with zero network or disk overhead.
+- **60s auto-poll** reads cached/local snapshots without spawning `agy`; expired official Antigravity buckets automatically fall back to local usage and display a stale indicator until refreshed.
+- **Manual Refresh** bypasses caches to fetch live DeepSeek balance and triggers an isolated `agy` capture inside a temporary project-local directory under Win32 Job Object supervision (`KILL_ON_JOB_CLOSE`), writing **zero** files to `~/.codex` or `~/.gemini` and never exposing raw API keys in responses or logs.
+
+---
+
+## License
+
+[MIT](LICENSE)

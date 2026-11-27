@@ -1,0 +1,47 @@
+{
+  "name": "ai-quota-monitor",
+  "version": "2.1.0",
+  "description": "Zero-dependency Windows native desktop AI quota & balance monitor for ChatGPT (Codex), Antigravity, and DeepSeek.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "bin": {
+    "ai-quota-monitor": "./bin/cli.mjs"
+  },
+  "scripts": {
+    "start": "node bin/cli.mjs",
+    "serve": "node server.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JerryOu10124/ai-quota-monitor.git"
+  },
+  "homepage": "https://github.com/JerryOu10124/ai-quota-monitor#readme",
+  "keywords": [
+    "ai",
+    "quota",
+    "monitor",
+    "codex",
+    "chatgpt",
+    "antigravity",
+    "deepseek",
+    "windows",
+    "tray",
+    "wpf"
+  ],
+  "files": [
+    "bin/",
+    "lib/",
+    "public/",
+    "server.mjs",
+    "tray.ps1",
+    "wpf-ui.ps1",
+    "start.vbs",
+    "start.bat",
+    "config.example.json",
+    "README.md",
+    "LICENSE"
+  ]
+}

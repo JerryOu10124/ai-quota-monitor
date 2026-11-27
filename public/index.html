@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Quota Monitor</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M8 7.7A11.5 11.5 0 0 1 24 7.7' fill='none' stroke='%2334D399' stroke-width='3.2' stroke-linecap='round'/%3E%3Cpath d='M27.2 13.2A11.5 11.5 0 0 1 19.2 27.1' fill='none' stroke='%2338BDF8' stroke-width='3.2' stroke-linecap='round'/%3E%3Cpath d='M12.8 27.1A11.5 11.5 0 0 1 4.8 13.2' fill='none' stroke='%23A78BFA' stroke-width='3.2' stroke-linecap='round'/%3E%3Cpath d='M16 8.2C16 13.4 18.6 16 23.8 16C18.6 16 16 18.6 16 23.8C16 18.6 13.4 16 8.2 16C13.4 16 16 13.4 16 8.2Z' fill='%23F8FAFC'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #08090d;
+      --surface: #12141b;
+      --tile: #0d0f15;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-top: rgba(255, 255, 255, 0.16);
+      --text: #f8fafc;
+      --muted: #8892a4;
+      --dim: #647084;
+      --track: #1d2230;
+      --font: "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0;
+      background: radial-gradient(circle at 18% 0%, rgba(56, 189, 248, 0.07), transparent 45%),
+                  radial-gradient(circle at 88% 0%, rgba(167, 139, 250, 0.07), transparent 45%),
+                  var(--bg);
+      color: var(--text); font-family: var(--font); font-size: 13px; line-height: 1.4;
+      min-height: 100vh;
+    }
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .wrap {
+      max-width: 1120px; margin: 0 auto; padding: 18px;
+      display: flex; flex-direction: column; gap: 14px;
+    }
+
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 10px 14px; border-radius: 14px;
+      background: linear-gradient(180deg, #151821, #101218);
+      border: 1px solid var(--border); border-top-color: var(--border-top);
+    }
+
+    .brand { display: flex; align-items: center; gap: 9px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #34d399; }
+    .title { font-weight: 700; font-size: 14px; }
+    .stamp { font-size: 11.5px; color: var(--dim); }
+
+    .actions { display: flex; gap: 8px; }
+    .btn {
+      height: 30px; padding: 0 12px; border-radius: 9px;
+      border: 1px solid var(--border); background: #191d28; color: var(--text);
+      font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .btn:hover { border-color: rgba(56, 189, 248, 0.5); }
+    .btn.primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); border: none; font-weight: 600; }
+
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px;
+    }
+
+    .card {
+      background: var(--surface); border: 1px solid var(--border); border-top-color: var(--border-top);
+      border-radius: 14px; overflow: hidden; display: flex; flex-direction: column;
+    }
+    .accent-line { height: 2px; width: 100%; }
+    .accent-codex { background: linear-gradient(90deg, #34d399, #0d9488 65%, transparent); }
+    .accent-agy { background: linear-gradient(90deg, #38bdf8, #818cf8 65%, transparent); }
+    .accent-ds { background: linear-gradient(90deg, #a78bfa, #6366f1 65%, transparent); }
+
+    .card-inner { padding: 13px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .card-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+    .age { font-size: 11px; color: var(--dim); font-weight: 400; }
+    .tags { display: flex; gap: 5px; }
+    .tag {
+      padding: 2px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+      background: #1a1e29; border: 1px solid var(--border); color: var(--muted);
+    }
+    .tag.ok { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.28); color: #34d399; }
+    .tag.accent { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.28); color: #38bdf8; }
+    .tag.warn { background: rgba(251, 191, 36, 0.14); border-color: rgba(251, 191, 36, 0.28); color: #fbbf24; }
+    .tag.danger { background: rgba(251, 113, 133, 0.14); border-color: rgba(251, 113, 133, 0.28); color: #fb7185; }
+
+    .bento-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .tile {
+      background: var(--tile); border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px 11px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .tile-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .tile-cd { color: #cbd5e1; font-weight: 600; }
+    .tile-val { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+    .tile-val small { font-size: 11px; font-weight: 500; color: var(--dim); margin-left: 4px; }
+    .bar-track { height: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
+    .bar-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
+    .tile-reset { font-size: 11px; color: var(--dim); }
+
+    .foot-bar {
+      background: var(--tile); border: 1px solid var(--border); border-radius: 8px;
+      padding: 6px 9px; font-size: 11px; color: var(--dim);
+    }
+
+    .ds-hero {
+      display: flex; align-items: baseline; justify-content: space-between;
+      padding: 8px 0 2px;
+    }
+    .ds-big { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; }
+    .ds-sub { font-size: 12px; color: var(--muted); }
+
+    .modal-bg {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+      display: none; align-items: center; justify-content: center; padding: 14px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      width: 100%; max-width: 420px; background: #141720; border: 1px solid var(--border-top);
+      border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .modal h3 { margin: 0 0 4px; font-size: 14px; }
+    .field { display: flex; flex-direction: column; gap: 4px; }
+    .field label { font-size: 11.5px; color: var(--muted); }
+    .field input {
+      height: 30px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--tile); color: var(--text); font-family: inherit;
+    }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <span id="gDot" class="dot"></span>
+        <span class="title">AI Quota Monitor</span>
+        <span id="updText" class="stamp tabular">同步中...</span>
+      </div>
+      <div class="actions">
+        <button id="refBtn" class="btn primary" type="button">刷新全部</button>
+        <button id="setBtn" class="btn" type="button">设置</button>
+      </div>
+    </header>
+
+    <main class="grid">
+      <section class="card">
+        <div class="accent-line accent-codex"></div>
+        <div class="card-inner">
+          <div class="card-head">
+            <div class="card-title"><span class="dot" style="background:#34d399"></span>ChatGPT <span id="cxAge" class="age"></span></div>
+            <div class="tags"><span id="cxSrc" class="tag ok">官方精确</span><span id="cxPlan" class="tag">PLUS</span></div>
+          </div>
+          <div id="cxRows" class="bento-two"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="accent-line accent-agy"></div>
+        <div class="card-inner">
+          <div class="card-head">
+            <div class="card-title"><span class="dot" style="background:#38bdf8"></span>Antigravity <span id="agAge" class="age"></span></div>
+            <div class="tags"><span id="agSrc" class="tag accent">官方精确</span><span id="agPlan" class="tag">AI Pro</span></div>
+          </div>
+          <div id="agRows" class="bento-two"></div>
+          <div id="agFoot" class="foot-bar tabular"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="accent-line accent-ds"></div>
+        <div class="card-inner">
+          <div class="card-head">
+            <div class="card-title"><span class="dot" style="background:#a78bfa"></span>DeepSeek <span id="dsSrc" class="age"></span></div>
+            <div class="tags"><span id="dsTag" class="tag ok">可用</span><span id="dsCur" class="tag">CNY</span></div>
+          </div>
+          <div id="dsBody"></div>
+          <div id="dsFoot" class="foot-bar tabular"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="modalBg" class="modal-bg">
+    <form id="cfgForm" class="modal">
+      <h3>监控设置与校准</h3>
+      <div class="field">
+        <label>DeepSeek API Key <span id="dsHint" style="color:var(--dim)"></span></label>
+        <input id="dsKey" type="password" placeholder="留空表示自动继承环境变量或保持原配置" />
+      </div>
+      <div class="two">
+        <div class="field"><label>DeepSeek 低余额阈值</label><input id="dsLow" type="number" step="1" min="0" /></div>
+        <div class="field"><label>ChatGPT 低额度预警 (%)</label><input id="cxWarn" type="number" step="1" min="0" max="100" /></div>
+      </div>
+      <div class="two">
+        <div class="field"><label>Antigravity 5h 备选上限 ($)</label><input id="ag5Cap" type="number" step="0.5" min="0" /></div>
+        <div class="field"><label>Antigravity 周备选上限 ($)</label><input id="agWCap" type="number" step="1" min="0" /></div>
+      </div>
+      <div class="field"><label>跨设备归档目录</label><input id="agDir" type="text" /></div>
+      <div class="modal-foot">
+        <button id="cancelBtn" class="btn" type="button">取消</button>
+        <button class="btn primary" type="submit">保存并刷新</button>
+      </div>
+    </form>
+  </div>
+
+  <script>
+    (function () {
+      var latest = null;
+      var pollTimer = null;
+      var $ = function (id) { return document.getElementById(id); };
+      function pad2(n) { return n < 10 ? "0" + n : String(n); }
+      function isValidTs(ms) { return typeof ms === "number" && Number.isFinite(ms) && ms > 86400000; }
+      function esc(s) {
+        return String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+      function fmtTok(n) {
+        n = Number(n) || 0;
+        if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+        if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+        if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+        return String(Math.round(n));
+      }
+      function fmtReset(ms) {
+        if (!isValidTs(ms)) return "--";
+        var d = new Date(ms), now = new Date();
+        var t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        var t1 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        var diff = Math.round((t1 - t0) / 86400000);
+        var hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+        if (diff === 0) return "今日 " + hm;
+        if (diff === 1) return "明日 " + hm;
+        return pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " + hm;
+      }
+      function fmtCd(ms) {
+        if (!isValidTs(ms)) return "";
+        var s = Math.floor((ms - Date.now()) / 1000);
+        if (s <= 0) return "已重置";
+        var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sc = s % 60;
+        if (d > 0) return d + "天" + h + "h";
+        if (h > 0) return h + "h " + pad2(m) + "m";
+        return m + "m " + pad2(sc) + "s";
+      }
+      function fmtAge(ms) {
+        if (!isValidTs(ms)) return "";
+        var m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
+        if (m < 1) return "刚刚";
+        if (m < 60) return m + "m前";
+        var h = Math.floor(m / 60);
+        return h < 24 ? h + "h前" : Math.floor(h / 24) + "d前";
+      }
+      function barGradient(rem, warn) {
+        var w = warn ?? 20;
+        if (rem <= 10) return "linear-gradient(90deg, #fb7185, #ef4444)";
+        if (rem <= w) return "linear-gradient(90deg, #fbbf24, #f59e0b)";
+        return "linear-gradient(90deg, #34d399, #10b981)";
+      }
+      function renderTile(label, valHtml, pct, grad, resetText, resetsAt) {
+        return '<div class="tile">' +
+          '<div class="tile-top"><span>' + label + '</span><span class="tile-cd tabular" data-cd="' + (isValidTs(resetsAt) ? resetsAt : "") + '">' + fmtCd(resetsAt) + '</span></div>' +
+          '<div class="tile-val tabular">' + valHtml + '</div>' +
+          '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(0, Math.min(100, pct)) + '%;background:' + grad + '"></div></div>' +
+          '<div class="tile-reset tabular">' + esc(resetText) + '</div>' +
+        '</div>';
+      }
+      function renderCodexTile(label, w, now, warn) {
+        if (!w || w.remainingPercent == null) {
+          return renderTile(label, "--", 0, "#334155", "无数据", null);
+        }
+        var hasReset = isValidTs(w.resetsAt);
+        var expired = hasReset && now >= w.resetsAt;
+        var rem = expired ? 100 : w.remainingPercent;
+        var resetText = expired ? "已重置 · 待同步" : (hasReset ? "重置 " + fmtReset(w.resetsAt) : "重置未知");
+        return renderTile(label, rem + "%<small>剩余</small>", rem, barGradient(rem, warn), resetText, expired ? null : w.resetsAt);
+      }
+
+      function markOffline(msg) {
+        $("gDot").style.background = "#ef4444";
+        $("updText").textContent = "服务离线 (" + msg + ")";
+        $("cxSrc").className = "tag danger"; $("cxSrc").textContent = "离线";
+        $("agSrc").className = "tag danger"; $("agSrc").textContent = "离线";
+        $("dsTag").className = "tag danger"; $("dsTag").textContent = "离线";
+      }
+
+      function render(data) {
+        latest = data;
+        var cfg = data.config || {};
+        var warn = cfg.codexWarnRemainingPct ?? 20;
+        var lowDs = cfg.deepseekLowBalance ?? 10;
+        $("gDot").style.background = "#34d399";
+        $("updText").textContent = (data.updatedAt || "").slice(11, 19);
+
+        var cx = data.codex || {};
+        if (cx.status === "ok") {
+          $("cxSrc").className = "tag ok"; $("cxSrc").textContent = "官方精确";
+          $("cxPlan").textContent = (cx.planType || "PLUS").toUpperCase();
+          $("cxAge").textContent = fmtAge(cx.snapshotAt);
+          var now = Date.now();
+          $("cxRows").innerHTML = renderCodexTile("5 小时", cx.primary, now, warn) + renderCodexTile("每周", cx.secondary, now, warn);
+        } else {
+          $("cxSrc").className = cx.status === "error" ? "tag danger" : "tag";
+          $("cxSrc").textContent = cx.status === "error" ? "异常" : "无日志";
+          $("cxRows").innerHTML = '<div class="foot-bar" style="grid-column:span 2">' + esc(cx.error || "暂无 ChatGPT 会话记录") + '</div>';
+        }
+
+        var ag = data.antigravity || {};
+        if (ag.status === "ok") {
+          var fh = ag.fiveHour || {}, wk = ag.weekly || {};
+          var official = fh.quotaSource === "official" || wk.quotaSource === "official";
+          if (official) {
+            $("agSrc").className = "tag accent"; $("agSrc").textContent = "官方精确";
+          } else if (ag.officialStale) {
+            $("agSrc").className = "tag warn"; $("agSrc").textContent = "官方待刷新";
+          } else {
+            $("agSrc").className = "tag"; $("agSrc").textContent = fh.quotaSource === "cap" ? "参考上限" : "本地还原";
+          }
+          $("agPlan").textContent = ag.planTier ? ag.planTier.replace(/^Google\s+/, "") : (ag.machines || []).length + "台设备";
+          $("agAge").textContent = fmtAge(ag.officialSnapshotAt);
+
+          var fhHtml = fh.remainingPercent != null
+            ? renderTile("5 小时", fh.remainingPercent + "%<small>剩余</small>", fh.remainingPercent, barGradient(fh.remainingPercent, warn), isValidTs(fh.resetsAt) ? "重置 " + fmtReset(fh.resetsAt) : "满额待机", fh.resetsAt)
+            : renderTile("5 小时", fmtTok(fh.netTokens) + "<small>净Token</small>", fh.isActive ? 50 : 0, "linear-gradient(90deg,#38bdf8,#818cf8)", isValidTs(fh.resetsAt) ? "推算 " + fmtReset(fh.resetsAt) : "已重置", fh.resetsAt);
+
+          var wkHtml = wk.remainingPercent != null
+            ? renderTile("每周", wk.remainingPercent + "%<small>剩余</small>", wk.remainingPercent, barGradient(wk.remainingPercent, warn), isValidTs(wk.resetsAt) ? "重置 " + fmtReset(wk.resetsAt) : "自然周", wk.resetsAt)
+            : renderTile("每周", fmtTok(wk.netTokens) + "<small>净Token</small>", 40, "linear-gradient(90deg,#38bdf8,#818cf8)", "周一 " + fmtReset(wk.resetsAt), wk.resetsAt);
+
+          $("agRows").innerHTML = fhHtml + wkHtml;
+          var parts = [];
+          if (ag.thirdParty && ag.thirdParty.weekly && ag.thirdParty.weekly.remainingPercent != null && !ag.thirdParty.weekly.isExpired) {
+            parts.push("3P周余 " + ag.thirdParty.weekly.remainingPercent + "% (" + fmtReset(ag.thirdParty.weekly.resetsAt) + ")");
+          }
+          parts.push((ag.machines || []).length + "设备 5h:" + fmtTok(fh.netTokens) + " / 周:" + fmtTok(wk.netTokens));
+          if (ag.archiveError) parts.push("跨设备暂不可读");
+          $("agFoot").textContent = parts.join("  ·  ");
+        } else {
+          $("agSrc").className = ag.status === "error" ? "tag danger" : "tag";
+          $("agSrc").textContent = ag.status === "error" ? "异常" : "无数据";
+          $("agRows").innerHTML = '<div class="foot-bar" style="grid-column:span 2">' + esc(ag.error || "暂无 Antigravity 数据") + '</div>';
+          $("agFoot").textContent = "";
+        }
+
+        var ds = data.deepseek || {};
+        var map = { user_env: "系统变量", env: "环境变量", config: "本机配置", deepseek_config: "DS配置", none: "" };
+        $("dsSrc").textContent = map[ds.keySource] || "";
+        if (ds.status === "ok" && ds.balances && ds.balances.length) {
+          var b = ds.balances.find(function (x) { return x.currency === "CNY"; }) || ds.balances[0];
+          var sym = b.currency === "USD" ? "$" : "¥";
+          var low = !ds.isAvailable || b.totalBalance <= lowDs;
+          $("dsTag").className = "tag " + (low ? "danger" : "ok");
+          $("dsTag").textContent = low ? "偏低" : "可用";
+          $("dsCur").textContent = b.currency;
+          $("dsBody").innerHTML = '<div class="ds-hero"><span class="ds-big tabular">' + sym + b.totalBalance.toFixed(2) + '</span><span class="ds-sub tabular">充值 ' + sym + b.toppedUpBalance.toFixed(2) + ' · 赠送 ' + sym + b.grantedBalance.toFixed(2) + '</span></div>';
+          $("dsFoot").textContent = "检查于 " + fmtAge(ds.checkedAt) + " · 官方 /user/balance";
+        } else {
+          $("dsTag").className = ds.status === "unconfigured" ? "tag" : "tag danger";
+          $("dsTag").textContent = ds.status === "unconfigured" ? "未配置" : "异常";
+          $("dsBody").innerHTML = '<div class="ds-hero"><span class="ds-sub">' + esc(ds.error || "请在设置中配置 API Key") + '</span></div>';
+          $("dsFoot").textContent = "";
+        }
+
+        schedulePoll((cfg.refreshIntervalSec || 60) * 1000);
+      }
+
+      function schedulePoll(ms) {
+        clearTimeout(pollTimer);
+        pollTimer = setTimeout(function () { load(false); }, Math.max(15000, ms || 60000));
+      }
+
+      async function load(force) {
+        try {
+          var res = await fetch(force ? "/api/refresh" : "/api/status", { method: force ? "POST" : "GET" });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          render(await res.json());
+        } catch (err) {
+          markOffline(err.message || "网络异常");
+          schedulePoll(30000);
+        }
+      }
+
+      $("refBtn").onclick = function () { load(true); };
+      $("setBtn").onclick = function () {
+        var cfg = (latest && latest.config) || {}, ag = cfg.antigravity || {};
+        $("dsHint").textContent = cfg.hasDeepseekApiKey ? "(" + cfg.deepseekKeySource + " " + cfg.deepseekApiKeyHint + ")" : "(未配置)";
+        $("dsKey").value = "";
+        $("dsLow").value = cfg.deepseekLowBalance ?? 10;
+        $("cxWarn").value = cfg.codexWarnRemainingPct ?? 20;
+        $("ag5Cap").value = ag.fiveHourCapUsd ?? 0;
+        $("agWCap").value = ag.weeklyCapUsd ?? 0;
+        $("agDir").value = ag.dataDir || "";
+        $("modalBg").classList.add("open");
+      };
+      $("cancelBtn").onclick = function () { $("modalBg").classList.remove("open"); };
+      $("cfgForm").onsubmit = async function (e) {
+        e.preventDefault();
+        var body = {
+          deepseekLowBalance: Math.max(0, Number($("dsLow").value) || 0),
+          codexWarnRemainingPct: Math.max(0, Math.min(100, Number($("cxWarn").value) ?? 20)),
+          antigravity: {
+            fiveHourCapUsd: Math.max(0, Number($("ag5Cap").value) || 0),
+            weeklyCapUsd: Math.max(0, Number($("agWCap").value) || 0),
+            dataDir: $("agDir").value.trim()
+          }
+        };
+        if ($("dsKey").value.trim()) body.deepseekApiKey = $("dsKey").value.trim();
+        var res = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        $("modalBg").classList.remove("open");
+        if (res.ok) render(await res.json());
+      };
+
+      setInterval(function () {
+        document.querySelectorAll("[data-cd]").forEach(function (el) {
+          var ms = Number(el.getAttribute("data-cd"));
+          if (isValidTs(ms)) el.textContent = fmtCd(ms);
+        });
+      }, 1000);
+      load(false);
+    })();
+  </script>
+</body>
+</html>

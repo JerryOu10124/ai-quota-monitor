@@ -1,0 +1,955 @@
+﻿# Native Windows WPF UI for AI Quota Monitor (Obsidian Smoked-Glass 2-Column Bento)
+
+function Convert-HexBrush([string]$hex) {
+    $conv = New-Object System.Windows.Media.BrushConverter
+    return $conv.ConvertFromString($hex)
+}
+
+function New-GradientBrush([string]$startHex, [string]$endHex) {
+    $c1 = [System.Windows.Media.ColorConverter]::ConvertFromString($startHex)
+    $c2 = [System.Windows.Media.ColorConverter]::ConvertFromString($endHex)
+    return (New-Object System.Windows.Media.LinearGradientBrush($c1, $c2, 0.0))
+}
+
+function Format-CompactTokens([double]$n) {
+    if ($n -ge 1e9) { return ('{0:0.00}B' -f ($n / 1e9)) }
+    if ($n -ge 1e6) { return ('{0:0.00}M' -f ($n / 1e6)) }
+    if ($n -ge 1e3) { return ('{0:0.0}K' -f ($n / 1e3)) }
+    return ([math]::Round($n)).ToString()
+}
+
+function Test-ValidTimestamp($msObj) {
+    if ($null -eq $msObj) { return $false }
+    if (-not ($msObj -is [int] -or $msObj -is [long] -or $msObj -is [double] -or $msObj -is [decimal])) { return $false }
+    return ([double]$msObj -gt 86400000.0)
+}
+
+function Format-ResetStamp($msObj) {
+    if (-not (Test-ValidTimestamp $msObj)) { return '--' }
+    $dt = [DateTimeOffset]::FromUnixTimeMilliseconds([long][double]$msObj).LocalDateTime
+    $today = [DateTime]::Today
+    $days = ($dt.Date - $today).Days
+    $hm = $dt.ToString('HH:mm')
+    if ($days -eq 0) { return "今日 $hm" }
+    if ($days -eq 1) { return "明日 $hm" }
+    return ($dt.ToString('MM-dd HH:mm'))
+}
+
+function Format-CountdownText($msObj) {
+    if (-not (Test-ValidTimestamp $msObj)) { return '' }
+    $ms = [long][double]$msObj
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $diffSec = [long][math]::Floor(($ms - $nowMs) / 1000.0)
+    if ($diffSec -le 0) { return '已重置' }
+    $d = [math]::Floor($diffSec / 86400)
+    $h = [math]::Floor(($diffSec % 86400) / 3600)
+    $m = [math]::Floor(($diffSec % 3600) / 60)
+    $s = $diffSec % 60
+    if ($d -gt 0) { return "${d}天${h}h" }
+    if ($h -gt 0) { return ("{0}h {1:00}m" -f $h, $m) }
+    return ("{0}m {1:00}s" -f $m, $s)
+}
+
+function Format-PastAge($msObj) {
+    if (-not (Test-ValidTimestamp $msObj)) { return '' }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $min = [math]::Max(0, [math]::Floor(($nowMs - [double]$msObj) / 60000.0))
+    if ($min -lt 1) { return '刚刚' }
+    if ($min -lt 60) { return "${min}m前" }
+    $h = [math]::Floor($min / 60)
+    if ($h -lt 24) { return "${h}h前" }
+    return ([math]::Floor($h / 24)).ToString() + 'd前'
+}
+
+function Get-SeverityPair([double]$remPct, [double]$warnPct) {
+    if ($remPct -le 10) { return @('#FB7185', '#EF4444') }
+    if ($remPct -le $warnPct) { return @('#FBBF24', '#F59E0B') }
+    return @('#34D399', '#10B981')
+}
+
+function Get-SeverityHex([double]$remPct, [double]$warnPct) {
+    if ($remPct -le 10) { return '#EF4444' }
+    if ($remPct -le $warnPct) { return '#F59E0B' }
+    return '#22C55E'
+}
+
+function Set-ProgressBarWidth($barEl, [double]$pct, [string]$startHex, [string]$endHex) {
+    if (-not $barEl) { return }
+    $clamped = [math]::Max(0.0, [math]::Min(100.0, $pct))
+    $track = $barEl.Parent
+    $trackWidth = if ($track -and $track.ActualWidth -gt 20) { $track.ActualWidth } else { 158.0 }
+    $barEl.Width = [math]::Round($trackWidth * ($clamped / 100.0), 1)
+    if (-not $endHex) { $endHex = $startHex }
+    $barEl.Background = New-GradientBrush $startHex $endHex
+}
+
+function Get-DpiWorkAreaForScreen($screen, $visual) {
+    $sx = 1.0; $sy = 1.0
+    try {
+        $src = [System.Windows.PresentationSource]::FromVisual($visual)
+        if ($src -and $src.CompositionTarget) {
+            $m = $src.CompositionTarget.TransformFromDevice
+            $sx = $m.M11; $sy = $m.M22
+        }
+    } catch { }
+    $wa = $screen.WorkingArea
+    return New-Object System.Windows.Rect(($wa.Left * $sx), ($wa.Top * $sy), ($wa.Width * $sx), ($wa.Height * $sy))
+}
+
+function Get-WorkAreaForPoint([double]$x, [double]$y, $visual) {
+    $best = $null
+    foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+        $r = Get-DpiWorkAreaForScreen $scr $visual
+        if ($x -ge $r.Left -and $x -le $r.Right -and $y -ge $r.Top -and $y -le $r.Bottom) {
+            return $r
+        }
+        if ($scr.Primary) { $best = $r }
+    }
+    if ($best) { return $best }
+    return [System.Windows.SystemParameters]::WorkArea
+}
+
+function Test-PointVisibleOnAnyScreen([double]$x, [double]$y, [double]$w, [double]$h, $visual) {
+    $cx = $x + $w / 2.0
+    $cy = $y + $h / 2.0
+    foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+        $r = Get-DpiWorkAreaForScreen $scr $visual
+        if ($cx -ge $r.Left -and $cx -le $r.Right -and $cy -ge $r.Top -and $cy -le $r.Bottom) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function New-FlyoutWindow {
+    [xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI Quota Monitor"
+        Width="416" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True">
+  <Window.Resources>
+    <Style x:Key="GhostBtn" TargetType="Button">
+      <Setter Property="Width" Value="26"/>
+      <Setter Property="Height" Value="26"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="#8892A4"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#1E2230"/>
+                <Setter TargetName="Bd" Property="BorderBrush" Value="#2D3347"/>
+                <Setter Property="Foreground" Value="#F8FAFC"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="CardBorder" TargetType="Border">
+      <Setter Property="Background" Value="#13151C"/>
+      <Setter Property="BorderBrush" Value="#222633"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Margin" Value="0,8,0,0"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style x:Key="TileBorder" TargetType="Border">
+      <Setter Property="Background" Value="#0E1016"/>
+      <Setter Property="BorderBrush" Value="#1D202C"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Padding" Value="10,8"/>
+    </Style>
+    <Style x:Key="SoftPill" TargetType="Border">
+      <Setter Property="Background" Value="#1A1E29"/>
+      <Setter Property="BorderBrush" Value="#272C3D"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="6,1.5"/>
+      <Setter Property="Margin" Value="4,0,0,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+  </Window.Resources>
+
+  <Border Margin="12" CornerRadius="16" BorderThickness="1" Padding="13,11,13,13">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#F814161D" Offset="0"/>
+        <GradientStop Color="#FA0A0B0F" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.Background>
+    <Border.BorderBrush>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#444A5E" Offset="0"/>
+        <GradientStop Color="#1B1E28" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.BorderBrush>
+    <Border.Effect>
+      <DropShadowEffect BlurRadius="26" ShadowDepth="6" Color="#000000" Opacity="0.68"/>
+    </Border.Effect>
+
+    <StackPanel>
+      <Grid x:Name="HeaderBar" Background="Transparent" Cursor="SizeAll" Margin="1,0,1,1">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Viewbox Width="18" Height="18" Margin="0,0,7,0" VerticalAlignment="Center">
+            <Canvas Width="32" Height="32">
+              <Path Data="M 8.0,7.7 A 11.5,11.5 0 0 1 24.0,7.7" Stroke="#34D399" StrokeThickness="3.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              <Path Data="M 27.2,13.2 A 11.5,11.5 0 0 1 19.2,27.1" Stroke="#38BDF8" StrokeThickness="3.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              <Path Data="M 12.8,27.1 A 11.5,11.5 0 0 1 4.8,13.2" Stroke="#A78BFA" StrokeThickness="3.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+              <Path x:Name="GlobalDot" Data="M 16,8.2 C 16,13.4 18.6,16 23.8,16 C 18.6,16 16,18.6 16,23.8 C 16,18.6 13.4,16 8.2,16 C 13.4,16 16,13.4 16,8.2 Z" Fill="#34D399"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock Text="AI Quota" FontFamily="Segoe UI Semibold" FontSize="13.5" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          <TextBlock x:Name="UpdatedText" Text="同步中" FontFamily="Segoe UI" FontSize="11" Foreground="#647084" Margin="8,1,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="BtnRefresh" Style="{StaticResource GhostBtn}" ToolTip="刷新全部 (含 Antigravity 官方额度)">
+            <Path Data="M17.65,6.35A7.958,7.958 0 0,0 12,4A8,8 0 0,0 4,12A8,8 0 0,0 12,20C15.73,20 18.84,17.45 19.73,14H17.65C16.83,16.33 14.61,18 12,18A6,6 0 0,1 6,12A6,6 0 0,1 12,6C13.66,6 15.14,6.69 16.22,7.78L13,11H20V4L17.65,6.35Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
+          </Button>
+          <Button x:Name="BtnPill" Style="{StaticResource GhostBtn}" Margin="3,0,0,0" ToolTip="切换桌面迷你悬浮胶囊">
+            <Path Data="M17,7H7A5,5 0 0,0 2,12A5,5 0 0,0 7,17H17A5,5 0 0,0 22,12A5,5 0 0,0 17,7M17,15H7A3,3 0 0,1 4,12A3,3 0 0,1 7,9H17A3,3 0 0,1 20,12A3,3 0 0,1 17,15Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="13" Height="13" Stretch="Uniform"/>
+          </Button>
+          <Button x:Name="BtnPin" Style="{StaticResource GhostBtn}" Margin="3,0,0,0" ToolTip="切换窗口置顶">
+            <Path Data="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="11" Height="12" Stretch="Uniform"/>
+          </Button>
+          <Button x:Name="BtnSettings" Style="{StaticResource GhostBtn}" Margin="3,0,0,0" ToolTip="设置与校准">
+            <Path Data="M12,15.5A3.5,3.5 0 0,1 8.5,12A3.5,3.5 0 0,1 12,8.5A3.5,3.5 0 0,1 15.5,12A3.5,3.5 0 0,1 12,15.5M19.43,12.97C19.47,12.65 19.5,12.33 19.5,12C19.5,11.67 19.47,11.34 19.43,11L21.54,9.37C21.73,9.22 21.78,8.95 21.66,8.73L19.66,5.27C19.54,5.05 19.27,4.96 19.05,5.05L16.56,6.05C16.04,5.66 15.5,5.32 14.87,5.07L14.5,2.42C14.46,2.18 14.25,2 14,2H10C9.75,2 9.54,2.18 9.5,2.42L9.13,5.07C8.5,5.32 7.96,5.66 7.44,6.05L4.95,5.05C4.73,4.96 4.46,5.05 4.34,5.27L2.34,8.73C2.21,8.95 2.27,9.22 2.46,9.37L4.57,11C4.53,11.34 4.5,11.67 4.5,12C4.5,12.33 4.53,12.65 4.57,12.97L2.46,14.63C2.27,14.78 2.21,15.05 2.34,15.27L4.34,18.73C4.46,18.95 4.73,19.03 4.95,18.95L7.44,17.94C7.96,18.34 8.5,18.68 9.13,18.93L9.5,21.58C9.54,21.82 9.75,22 10,22H14C14.25,22 14.46,21.82 14.5,21.58L14.87,18.93C15.5,18.67 16.04,18.34 16.56,17.94L19.05,18.95C19.27,19.03 19.54,18.95 19.66,18.73L21.66,15.27C21.78,15.05 21.73,14.78 21.54,14.63L19.43,12.97Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="12" Height="12" Stretch="Uniform"/>
+          </Button>
+          <Button x:Name="BtnClose" Style="{StaticResource GhostBtn}" Margin="3,0,0,0" ToolTip="收起到托盘 (Esc)">
+            <Path Data="M19,6.41L17.59,5L12,10.59L6.41,5L5,6.41L10.59,12L5,17.59L6.41,19L12,13.41L17.59,19L19,17.59L13.41,12L19,6.41Z"
+                  Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="10" Stretch="Uniform"/>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- CODEX CARD -->
+      <Border Style="{StaticResource CardBorder}">
+        <StackPanel>
+          <Rectangle Height="1.5">
+            <Rectangle.Fill>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#34D399" Offset="0"/>
+                <GradientStop Color="#0D9488" Offset="0.65"/>
+                <GradientStop Color="#0013151C" Offset="1"/>
+              </LinearGradientBrush>
+            </Rectangle.Fill>
+          </Rectangle>
+          <StackPanel Margin="11,8,11,10">
+            <Grid Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="20" Height="20" CornerRadius="6" Background="#122A22" BorderBrush="#1C4638" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M8,6L2,12L8,18M16,6L22,12L16,18" Stroke="#34D399" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="11" Height="11" Stretch="Uniform"/>
+                </Border>
+                <TextBlock Text="ChatGPT" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CxAge" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Border x:Name="CxSourceTag" Style="{StaticResource SoftPill}" Background="#102921" BorderBrush="#1A493A">
+                  <TextBlock x:Name="CxSourceText" Text="官方精确" FontSize="10" FontWeight="SemiBold" Foreground="#34D399"/>
+                </Border>
+                <Border Style="{StaticResource SoftPill}">
+                  <TextBlock x:Name="CxPlanText" Text="PLUS" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                </Border>
+              </StackPanel>
+            </Grid>
+
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Border Grid.Column="0" Style="{StaticResource TileBorder}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,4">
+                    <TextBlock Text="5 小时" FontSize="11" Foreground="#8892A4" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Cx5hCd" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="#CBD5E1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock x:Name="Cx5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="20" Foreground="#F8FAFC" VerticalAlignment="Bottom"/>
+                    <TextBlock x:Name="Cx5hUnit" Text="剩余" FontSize="10.5" Foreground="#647084" Margin="4,0,0,3" VerticalAlignment="Bottom"/>
+                  </StackPanel>
+                  <Border Height="4.5" CornerRadius="2.25" Background="#1D2230" Margin="0,0,0,5" ClipToBounds="True">
+                    <Border x:Name="Cx5hBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#34D399"/>
+                  </Border>
+                  <TextBlock x:Name="Cx5hReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="2" Style="{StaticResource TileBorder}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,4">
+                    <TextBlock Text="每周" FontSize="11" Foreground="#8892A4" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="CxWkCd" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="#CBD5E1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock x:Name="CxWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="20" Foreground="#F8FAFC" VerticalAlignment="Bottom"/>
+                    <TextBlock x:Name="CxWkUnit" Text="剩余" FontSize="10.5" Foreground="#647084" Margin="4,0,0,3" VerticalAlignment="Bottom"/>
+                  </StackPanel>
+                  <Border Height="4.5" CornerRadius="2.25" Background="#1D2230" Margin="0,0,0,5" ClipToBounds="True">
+                    <Border x:Name="CxWkBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#34D399"/>
+                  </Border>
+                  <TextBlock x:Name="CxWkReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- ANTIGRAVITY CARD -->
+      <Border Style="{StaticResource CardBorder}">
+        <StackPanel>
+          <Rectangle Height="1.5">
+            <Rectangle.Fill>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#38BDF8" Offset="0"/>
+                <GradientStop Color="#818CF8" Offset="0.65"/>
+                <GradientStop Color="#0013151C" Offset="1"/>
+              </LinearGradientBrush>
+            </Rectangle.Fill>
+          </Rectangle>
+          <StackPanel Margin="11,8,11,10">
+            <Grid Margin="0,0,0,8">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="20" Height="20" CornerRadius="6" Background="#102436" BorderBrush="#1A4261" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M12,2L2,7L12,12L22,7L12,2M2,17L12,22L22,17M2,12L12,17L22,12" Stroke="#38BDF8" StrokeThickness="1.8" StrokeLineJoin="Round" Width="11" Height="11" Stretch="Uniform"/>
+                </Border>
+                <TextBlock Text="Antigravity" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                <TextBlock x:Name="AgAge" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Border x:Name="AgSourceTag" Style="{StaticResource SoftPill}" Background="#0E2538" BorderBrush="#1A466B">
+                  <TextBlock x:Name="AgSourceText" Text="官方精确" FontSize="10" FontWeight="SemiBold" Foreground="#38BDF8"/>
+                </Border>
+                <Border Style="{StaticResource SoftPill}">
+                  <TextBlock x:Name="AgPlanText" Text="AI Pro" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                </Border>
+              </StackPanel>
+            </Grid>
+
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="8"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Border Grid.Column="0" Style="{StaticResource TileBorder}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,4">
+                    <TextBlock x:Name="Ag5hLabel" Text="5 小时" FontSize="11" Foreground="#8892A4" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Ag5hCd" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="#CBD5E1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock x:Name="Ag5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="20" Foreground="#F8FAFC" VerticalAlignment="Bottom"/>
+                    <TextBlock x:Name="Ag5hUnit" Text="剩余" FontSize="10.5" Foreground="#647084" Margin="4,0,0,3" VerticalAlignment="Bottom"/>
+                  </StackPanel>
+                  <Border Height="4.5" CornerRadius="2.25" Background="#1D2230" Margin="0,0,0,5" ClipToBounds="True">
+                    <Border x:Name="Ag5hBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#38BDF8"/>
+                  </Border>
+                  <TextBlock x:Name="Ag5hReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="2" Style="{StaticResource TileBorder}">
+                <StackPanel>
+                  <Grid Margin="0,0,0,4">
+                    <TextBlock x:Name="AgWkLabel" Text="每周" FontSize="11" Foreground="#8892A4" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="AgWkCd" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="#CBD5E1" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <TextBlock x:Name="AgWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="20" Foreground="#F8FAFC" VerticalAlignment="Bottom"/>
+                    <TextBlock x:Name="AgWkUnit" Text="剩余" FontSize="10.5" Foreground="#647084" Margin="4,0,0,3" VerticalAlignment="Bottom"/>
+                  </StackPanel>
+                  <Border Height="4.5" CornerRadius="2.25" Background="#1D2230" Margin="0,0,0,5" ClipToBounds="True">
+                    <Border x:Name="AgWkBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#38BDF8"/>
+                  </Border>
+                  <TextBlock x:Name="AgWkReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <Border Background="#0E1016" BorderBrush="#1B1E29" BorderThickness="1" CornerRadius="7" Padding="8,4.5" Margin="0,7,0,0">
+              <TextBlock x:Name="AgFootLine" Text="" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+            </Border>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- DEEPSEEK WALLET CARD -->
+      <Border Style="{StaticResource CardBorder}">
+        <StackPanel>
+          <Rectangle Height="1.5">
+            <Rectangle.Fill>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                <GradientStop Color="#A78BFA" Offset="0"/>
+                <GradientStop Color="#6366F1" Offset="0.65"/>
+                <GradientStop Color="#0013151C" Offset="1"/>
+              </LinearGradientBrush>
+            </Rectangle.Fill>
+          </Rectangle>
+          <StackPanel Margin="11,8,11,10">
+            <Grid Margin="0,0,0,6">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="20" Height="20" CornerRadius="6" Background="#1D1A38" BorderBrush="#352E69" BorderThickness="1" Margin="0,0,7,0">
+                  <Path Data="M2,7C2,5.89 2.89,5 4,5H20C21.11,5 22,5.89 22,7V17C22,18.11 21.11,19 20,19H4C2.89,19 2,18.11 2,17V7M2,10H22" Stroke="#A78BFA" StrokeThickness="1.8" Width="11" Height="11" Stretch="Uniform"/>
+                </Border>
+                <TextBlock Text="DeepSeek" FontFamily="Segoe UI Semibold" FontSize="13" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+                <TextBlock x:Name="DsKeySourceText" Text="" FontSize="10.5" Foreground="#647084" Margin="7,1,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Border x:Name="DsStatusTag" Style="{StaticResource SoftPill}" Background="#102921" BorderBrush="#1A493A">
+                  <TextBlock x:Name="DsStatusText" Text="可用" FontSize="10" FontWeight="SemiBold" Foreground="#34D399"/>
+                </Border>
+                <Border Style="{StaticResource SoftPill}">
+                  <TextBlock x:Name="DsCurrencyText" Text="CNY" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8"/>
+                </Border>
+              </StackPanel>
+            </Grid>
+
+            <Grid>
+              <TextBlock x:Name="DsBalanceVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="22" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+              <TextBlock x:Name="DsSubText" Text="" FontSize="11" Foreground="#8892A4" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+    $reader = New-Object System.Xml.XmlNodeReader $xaml
+    return ([Windows.Markup.XamlReader]::Load($reader))
+}
+
+function New-PillWindow {
+    [xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI Quota Pill"
+        SizeToContent="WidthAndHeight"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True">
+  <Border Margin="8" BorderThickness="1" CornerRadius="16" Padding="13,6.5" Cursor="Hand">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#F0161922" Offset="0"/>
+        <GradientStop Color="#F40B0C11" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.Background>
+    <Border.BorderBrush>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#484F66" Offset="0"/>
+        <GradientStop Color="#212533" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.BorderBrush>
+    <Border.Effect>
+      <DropShadowEffect BlurRadius="16" ShadowDepth="3" Color="#000000" Opacity="0.58"/>
+    </Border.Effect>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <Ellipse x:Name="PillCxDot" Width="7" Height="7" Fill="#34D399" Margin="0,0,6,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PillCxText" Text="GPT --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
+      <Rectangle Width="1" Height="11" Fill="#292E3E" Margin="9,0" VerticalAlignment="Center"/>
+      <Ellipse x:Name="PillAgDot" Width="7" Height="7" Fill="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PillAgText" Text="AGY --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
+      <Rectangle Width="1" Height="11" Fill="#292E3E" Margin="9,0" VerticalAlignment="Center"/>
+      <Ellipse x:Name="PillDsDot" Width="7" Height="7" Fill="#A78BFA" Margin="0,0,6,0" VerticalAlignment="Center"/>
+      <TextBlock x:Name="PillDsText" Text="DS --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+    $reader = New-Object System.Xml.XmlNodeReader $xaml
+    return ([Windows.Markup.XamlReader]::Load($reader))
+}
+
+function Show-SettingsDialog($Status, [string]$BaseUrl, [string]$StartupShortcutPath, [bool]$ServerVerified, [scriptblock]$OnSaved) {
+    if (-not $ServerVerified) {
+        [System.Windows.MessageBox]::Show("本地服务身份未确认，已禁用凭据设置提交。", 'AI Quota Monitor') | Out-Null
+        return
+    }
+    $script:SettingsOpen = $true
+    [xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AI Quota Monitor 设置"
+        Width="404" SizeToContent="Height"
+        WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        WindowStartupLocation="CenterScreen" ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True">
+  <Window.Resources>
+    <Style TargetType="TextBlock">
+      <Setter Property="Foreground" Value="#CBD5E1"/>
+      <Setter Property="FontSize" Value="11.5"/>
+    </Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Height" Value="29"/>
+      <Setter Property="Background" Value="#0D0F15"/>
+      <Setter Property="Foreground" Value="#F8FAFC"/>
+      <Setter Property="BorderBrush" Value="#262B3B"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="7,4"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style TargetType="PasswordBox">
+      <Setter Property="Height" Value="29"/>
+      <Setter Property="Background" Value="#0D0F15"/>
+      <Setter Property="Foreground" Value="#F8FAFC"/>
+      <Setter Property="BorderBrush" Value="#262B3B"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="7,4"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+  </Window.Resources>
+  <Border Margin="12" CornerRadius="16" BorderThickness="1" Padding="15">
+    <Border.Background>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#FA151820" Offset="0"/>
+        <GradientStop Color="#FC0B0C10" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.Background>
+    <Border.BorderBrush>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+        <GradientStop Color="#444A5E" Offset="0"/>
+        <GradientStop Color="#1F2330" Offset="1"/>
+      </LinearGradientBrush>
+    </Border.BorderBrush>
+    <Border.Effect>
+      <DropShadowEffect BlurRadius="26" ShadowDepth="6" Color="#000000" Opacity="0.72"/>
+    </Border.Effect>
+    <StackPanel>
+      <Grid Margin="0,0,0,11">
+        <TextBlock Text="监控设置与校准" FontFamily="Segoe UI Semibold" FontSize="14" Foreground="#F8FAFC"/>
+        <Button x:Name="SetClose" Content="✕" Width="24" Height="24" HorizontalAlignment="Right" Background="#171A24" Foreground="#94A3B8" BorderBrush="#282E40" Cursor="Hand"/>
+      </Grid>
+
+      <TextBlock Text="DeepSeek API" FontWeight="SemiBold" Foreground="#A78BFA" Margin="0,2,0,4"/>
+      <TextBlock x:Name="SetDsHint" Text="Key 来源: --" FontSize="10.5" Foreground="#647084" Margin="0,0,0,4"/>
+      <PasswordBox x:Name="SetDsKey" Margin="0,0,0,7" ToolTip="留空表示自动继承系统环境变量或保持原 Key"/>
+      <Grid Margin="0,0,0,9">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="10"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="低余额预警" Margin="0,0,0,3"/>
+          <TextBox x:Name="SetDsLow"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="ChatGPT 低额度预警 (%)" Margin="0,0,0,3"/>
+          <TextBox x:Name="SetCxWarn"/>
+        </StackPanel>
+      </Grid>
+
+      <TextBlock Text="Antigravity 官方同步与备选上限" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,4,0,4"/>
+      <Grid Margin="0,0,0,7">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="10"/>
+          <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column="0">
+          <TextBlock Text="5h 备选上限 ($)" Margin="0,0,0,3"/>
+          <TextBox x:Name="SetAg5hCap"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2">
+          <TextBlock Text="周备选上限 ($)" Margin="0,0,0,3"/>
+          <TextBox x:Name="SetAgWkCap"/>
+        </StackPanel>
+      </Grid>
+      <CheckBox x:Name="SetAgMerge" Content="合并跨设备归档 (dataDir)" Foreground="#CBD5E1" Margin="0,2,0,4"/>
+      <TextBox x:Name="SetAgDir" Margin="0,0,0,9" ToolTip="跨设备归档 JSON 目录"/>
+
+      <CheckBox x:Name="SetAutoStart" Content="Windows 开机自动启动（静默进托盘）" Foreground="#CBD5E1" Margin="0,2,0,13"/>
+
+      <Grid>
+        <Button x:Name="SetOpenWeb" Content="浏览器打开网页版" HorizontalAlignment="Left" Padding="9,5" Background="#171A24" Foreground="#94A3B8" BorderBrush="#282E40" Cursor="Hand"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+          <Button x:Name="SetCancel" Content="取消" Padding="12,5" Margin="0,0,6,0" Background="#171A24" Foreground="#CBD5E1" BorderBrush="#282E40" Cursor="Hand"/>
+          <Button x:Name="SetSave" Content="保存并刷新" Padding="12,5" Background="#0EA5E9" Foreground="#FFFFFF" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"/>
+        </StackPanel>
+      </Grid>
+    </StackPanel>
+  </Border>
+</Window>
+'@
+    $reader = New-Object System.Xml.XmlNodeReader $xaml
+    $dlg = [Windows.Markup.XamlReader]::Load($reader)
+
+    $cfg = $Status.config
+    $agCfg = $cfg.antigravity
+    $srcMap = @{
+        'config' = '当前来自本机 config.json'
+        'env' = '已自动继承进程环境变量 DEEPSEEK_API_KEY'
+        'user_env' = '已自动继承 Windows 用户环境变量 DEEPSEEK_API_KEY'
+        'deepseek_config' = '已自动继承 ~/.deepseek/config.json'
+        'none' = '尚未检测到 Key（可在此覆盖填入）'
+    }
+    $keySrc = if ($cfg.deepseekKeySource) { $cfg.deepseekKeySource } else { 'none' }
+    $dlg.FindName('SetDsHint').Text = ($srcMap[$keySrc] + $(if ($cfg.deepseekApiKeyHint) { " ($($cfg.deepseekApiKeyHint))" } else { '' }))
+    $dlg.FindName('SetDsLow').Text = [string]$cfg.deepseekLowBalance
+    $dlg.FindName('SetCxWarn').Text = [string]$cfg.codexWarnRemainingPct
+    $dlg.FindName('SetAg5hCap').Text = [string]$agCfg.fiveHourCapUsd
+    $dlg.FindName('SetAgWkCap').Text = [string]$agCfg.weeklyCapUsd
+    $dlg.FindName('SetAgMerge').IsChecked = [bool]$agCfg.mergeCrossDevice
+    $dlg.FindName('SetAgDir').Text = [string]$agCfg.dataDir
+    $dlg.FindName('SetAutoStart').IsChecked = Test-Path -LiteralPath $StartupShortcutPath -PathType Leaf
+
+    $closeAction = { $dlg.Close() }
+    $dlg.FindName('SetClose').add_Click($closeAction)
+    $dlg.FindName('SetCancel').add_Click($closeAction)
+    $dlg.FindName('SetOpenWeb').add_Click({ Start-Process $BaseUrl })
+    $dlg.FindName('SetSave').add_Click({
+        $dsLow = 0.0; $cxWarn = 0.0; $ag5Cap = 0.0; $agWCap = 0.0
+        if (-not [double]::TryParse($dlg.FindName('SetDsLow').Text, [ref]$dsLow) -or $dsLow -lt 0 -or
+            -not [double]::TryParse($dlg.FindName('SetCxWarn').Text, [ref]$cxWarn) -or $cxWarn -lt 0 -or $cxWarn -gt 100 -or
+            -not [double]::TryParse($dlg.FindName('SetAg5hCap').Text, [ref]$ag5Cap) -or $ag5Cap -lt 0 -or
+            -not [double]::TryParse($dlg.FindName('SetAgWkCap').Text, [ref]$agWCap) -or $agWCap -lt 0) {
+            [System.Windows.MessageBox]::Show('请输入有效的非负数值（ChatGPT 阈值为 0~100）。', 'AI Quota Monitor') | Out-Null
+            return
+        }
+        $payload = @{
+            deepseekLowBalance = $dsLow
+            codexWarnRemainingPct = $cxWarn
+            antigravity = @{
+                fiveHourCapUsd = $ag5Cap
+                weeklyCapUsd = $agWCap
+                mergeCrossDevice = [bool]$dlg.FindName('SetAgMerge').IsChecked
+                dataDir = $dlg.FindName('SetAgDir').Text.Trim()
+            }
+        }
+        $newKey = $dlg.FindName('SetDsKey').Password.Trim()
+        if ($newKey) { $payload.deepseekApiKey = $newKey }
+
+        $saveBtn = $dlg.FindName('SetSave')
+        $saveBtn.IsEnabled = $false
+        $saveBtn.Content = '保存中...'
+        try {
+            $bodyJson = $payload | ConvertTo-Json -Depth 5
+            $content = New-Object System.Net.Http.StringContent($bodyJson, [System.Text.Encoding]::UTF8, 'application/json')
+            try {
+                $task = $script:HttpClient.PostAsync("$BaseUrl/api/config", $content)
+                while (-not $task.IsCompleted) {
+                    [System.Windows.Forms.Application]::DoEvents()
+                    Start-Sleep -Milliseconds 30
+                }
+                $resp = $task.GetAwaiter().GetResult()
+                try {
+                    if (-not $resp.IsSuccessStatusCode) {
+                        throw "HTTP $([int]$resp.StatusCode)"
+                    }
+                } finally { $resp.Dispose() }
+            } finally { $content.Dispose() }
+
+            $wantStartup = [bool]$dlg.FindName('SetAutoStart').IsChecked
+            $hasStartup = Test-Path -LiteralPath $StartupShortcutPath -PathType Leaf
+            if ($wantStartup -and -not $hasStartup) {
+                Set-StartupShortcut -Enable $true
+            } elseif (-not $wantStartup -and $hasStartup) {
+                Set-StartupShortcut -Enable $false
+            }
+            $dlg.Close()
+            & $OnSaved
+        } catch {
+            [System.Windows.MessageBox]::Show("保存失败: $($_.Exception.Message)", 'AI Quota Monitor') | Out-Null
+        } finally {
+            $saveBtn.IsEnabled = $true
+            $saveBtn.Content = '保存并刷新'
+        }
+    })
+    try {
+        [void]$dlg.ShowDialog()
+    } finally {
+        $script:SettingsOpen = $false
+    }
+}
+
+function Position-FlyoutWindow($flyout, $pill) {
+    $flyout.UpdateLayout()
+    $w = if ($flyout.ActualWidth -gt 100) { $flyout.ActualWidth } else { $flyout.Width }
+    $h = if ($flyout.ActualHeight -gt 100) { $flyout.ActualHeight } else { 440 }
+    if ($pill -and $pill.IsVisible) {
+        $pw = if ($pill.ActualWidth -gt 40) { $pill.ActualWidth } else { 290 }
+        $ph = if ($pill.ActualHeight -gt 16) { $pill.ActualHeight } else { 46 }
+        $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
+        $left = $pill.Left + ($pw - $w) / 2.0
+        $left = [math]::Max($wa.Left + 10, [math]::Min($wa.Right - $w - 10, $left))
+        $top = $pill.Top - $h - 4
+        if ($top -lt $wa.Top + 10) { $top = $pill.Top + $ph + 4 }
+        $top = [math]::Max($wa.Top + 10, [math]::Min($wa.Bottom - $h - 10, $top))
+        $flyout.Left = $left
+        $flyout.Top = $top
+    } else {
+        $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $flyout
+        $flyout.Left = [math]::Max($wa.Left + 10, $wa.Right - $w - 10)
+        $flyout.Top = [math]::Max($wa.Top + 10, $wa.Bottom - $h - 10)
+    }
+}
+
+function Update-WpfOffline($flyout, $pill) {
+    if (-not $flyout) { return }
+    $flyout.FindName('GlobalDot').Fill = Convert-HexBrush '#EF4444'
+    $flyout.FindName('UpdatedText').Text = '服务离线'
+    $flyout.FindName('CxSourceText').Text = '离线'
+    $flyout.FindName('AgSourceText').Text = '离线'
+    $flyout.FindName('DsStatusText').Text = '离线'
+    if ($pill) {
+        $pill.FindName('PillCxDot').Fill = Convert-HexBrush '#EF4444'
+        $pill.FindName('PillAgDot').Fill = Convert-HexBrush '#EF4444'
+        $pill.FindName('PillDsDot').Fill = Convert-HexBrush '#EF4444'
+    }
+}
+
+function Update-WpfViews($flyout, $pill, $Status) {
+    if (-not $Status) { return }
+    $cfg = $Status.config
+    $warnPct = if ($null -ne $cfg.codexWarnRemainingPct) { [double]$cfg.codexWarnRemainingPct } else { 20.0 }
+    $lowDs = if ($null -ne $cfg.deepseekLowBalance) { [double]$cfg.deepseekLowBalance } else { 10.0 }
+
+    try {
+        $updDt = [DateTimeOffset]::Parse($Status.updatedAt).LocalDateTime
+        $flyout.FindName('UpdatedText').Text = $updDt.ToString('HH:mm:ss')
+    } catch {
+        $flyout.FindName('UpdatedText').Text = ''
+    }
+
+    $pinBtn = $flyout.FindName('BtnPin')
+    if ($script:FlyoutPinned) {
+        $pinBtn.Background = Convert-HexBrush '#102A3C'
+        $pinBtn.BorderBrush = Convert-HexBrush '#38BDF8'
+        $pinBtn.Foreground = Convert-HexBrush '#38BDF8'
+    } else {
+        $pinBtn.Background = Convert-HexBrush 'Transparent'
+        $pinBtn.BorderBrush = Convert-HexBrush 'Transparent'
+        $pinBtn.Foreground = Convert-HexBrush '#8892A4'
+    }
+
+    # --- 1. CODEX ---
+    $cx = $Status.codex
+    $cxDotColor = '#34D399'
+    $pillCxParts = @()
+    if ($cx -and $cx.status -eq 'ok') {
+        $flyout.FindName('CxSourceText').Text = '官方精确'
+        $flyout.FindName('CxPlanText').Text = if ($cx.planType) { $cx.planType.ToUpper() } else { 'PLUS' }
+        $flyout.FindName('CxAge').Text = Format-PastAge $cx.snapshotAt
+
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $cxMins = @()
+        $windows = @(
+            @{ Obj = $cx.primary;   Val = 'Cx5hVal'; Unit = 'Cx5hUnit'; Bar = 'Cx5hBar'; Reset = 'Cx5hReset'; Cd = 'Cx5hCd' }
+            @{ Obj = $cx.secondary; Val = 'CxWkVal'; Unit = 'CxWkUnit'; Bar = 'CxWkBar'; Reset = 'CxWkReset'; Cd = 'CxWkCd' }
+        )
+        foreach ($w in $windows) {
+            $obj = $w.Obj
+            if ($null -eq $obj -or $null -eq $obj.remainingPercent) {
+                $flyout.FindName($w.Val).Text = '--'
+                $flyout.FindName($w.Unit).Text = ''
+                Set-ProgressBarWidth ($flyout.FindName($w.Bar)) 0 '#64748B' '#64748B'
+                $flyout.FindName($w.Reset).Text = '无数据'
+                $flyout.FindName($w.Cd).Text = ''
+                $pillCxParts += '--'
+                continue
+            }
+            $hasReset = Test-ValidTimestamp $obj.resetsAt
+            $expired = $hasReset -and ($nowMs -ge [double]$obj.resetsAt)
+            $rem = if ($expired) { 100.0 } else { [double]$obj.remainingPercent }
+            $cxMins += $rem
+            $pair = Get-SeverityPair $rem $warnPct
+            $flyout.FindName($w.Val).Text = ('{0:0.#}%' -f $rem)
+            $flyout.FindName($w.Unit).Text = '剩余'
+            Set-ProgressBarWidth ($flyout.FindName($w.Bar)) $rem $pair[0] $pair[1]
+            $flyout.FindName($w.Reset).Text = if ($expired) { '已重置 · 待同步' } elseif ($hasReset) { '重置 ' + (Format-ResetStamp $obj.resetsAt) } else { '重置未知' }
+            $flyout.FindName($w.Cd).Text = if ($expired -or -not $hasReset) { '' } else { Format-CountdownText $obj.resetsAt }
+            $pillCxParts += ('{0:0}' -f $rem)
+        }
+        if ($cxMins.Count -gt 0) {
+            $minCx = ($cxMins | Measure-Object -Minimum).Minimum
+            $cxDotColor = Get-SeverityHex $minCx $warnPct
+            $pillCxText = 'GPT ' + ($pillCxParts -join '·') + '%'
+        } else {
+            $cxDotColor = '#64748B'
+            $pillCxText = 'GPT --'
+        }
+    } else {
+        $cxDotColor = if ($cx -and $cx.status -eq 'error') { '#EF4444' } else { '#64748B' }
+        $flyout.FindName('CxSourceText').Text = if ($cx -and $cx.status -eq 'error') { '读取失败' } else { '无日志' }
+        $flyout.FindName('CxAge').Text = ''
+        $flyout.FindName('Cx5hVal').Text = '--'; $flyout.FindName('Cx5hUnit').Text = ''
+        $flyout.FindName('CxWkVal').Text = '--'; $flyout.FindName('CxWkUnit').Text = ''
+        Set-ProgressBarWidth ($flyout.FindName('Cx5hBar')) 0 '#64748B' '#64748B'
+        Set-ProgressBarWidth ($flyout.FindName('CxWkBar')) 0 '#64748B' '#64748B'
+        $flyout.FindName('Cx5hReset').Text = '无数据'; $flyout.FindName('Cx5hCd').Text = ''
+        $flyout.FindName('CxWkReset').Text = '无数据'; $flyout.FindName('CxWkCd').Text = ''
+        $pillCxText = 'GPT --'
+    }
+    $pill.FindName('PillCxDot').Fill = Convert-HexBrush $cxDotColor
+    $pill.FindName('PillCxText').Text = $pillCxText
+
+    # --- 2. ANTIGRAVITY ---
+    $ag = $Status.antigravity
+    $agDotColor = '#38BDF8'
+    $pillAgText = 'AGY --'
+    if ($ag -and $ag.status -eq 'ok') {
+        $fh = $ag.fiveHour
+        $wk = $ag.weekly
+        $isOfficial = ($fh.quotaSource -eq 'official' -or $wk.quotaSource -eq 'official')
+        if ($isOfficial) {
+            $flyout.FindName('AgSourceText').Text = '官方精确'
+        } elseif ($ag.officialStale) {
+            $flyout.FindName('AgSourceText').Text = '官方待刷新'
+        } elseif ($fh.quotaSource -eq 'cap') {
+            $flyout.FindName('AgSourceText').Text = '参考上限'
+        } else {
+            $flyout.FindName('AgSourceText').Text = '本地还原'
+        }
+        $flyout.FindName('AgPlanText').Text = if ($ag.planTier) { ($ag.planTier -replace '^Google\s+', '') } else { "$($ag.machines.Count)台设备" }
+        $flyout.FindName('AgAge').Text = if (Test-ValidTimestamp $ag.officialSnapshotAt) { Format-PastAge $ag.officialSnapshotAt } else { '' }
+
+        $agMins = @()
+        if ($null -ne $fh.remainingPercent) {
+            $pair5 = Get-SeverityPair ([double]$fh.remainingPercent) $warnPct
+            $agMins += [double]$fh.remainingPercent
+            $flyout.FindName('Ag5hVal').Text = ('{0:0.#}%' -f [double]$fh.remainingPercent)
+            $flyout.FindName('Ag5hUnit').Text = '剩余'
+            Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) ([double]$fh.remainingPercent) $pair5[0] $pair5[1]
+            $flyout.FindName('Ag5hReset').Text = if (Test-ValidTimestamp $fh.resetsAt) { '重置 ' + (Format-ResetStamp $fh.resetsAt) } else { '满额待机' }
+            $flyout.FindName('Ag5hCd').Text = if (Test-ValidTimestamp $fh.resetsAt) { Format-CountdownText $fh.resetsAt } else { '' }
+        } else {
+            $flyout.FindName('Ag5hVal').Text = Format-CompactTokens ([double]$fh.netTokens)
+            $flyout.FindName('Ag5hUnit').Text = '净Token'
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $elapsed = if ($fh.isActive -and (Test-ValidTimestamp $fh.windowStart) -and (Test-ValidTimestamp $fh.resetsAt)) { (($nowMs - $fh.windowStart) / ($fh.resetsAt - $fh.windowStart)) * 100.0 } else { 0.0 }
+            Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) $elapsed '#38BDF8' '#818CF8'
+            $flyout.FindName('Ag5hReset').Text = if ($fh.isActive -and (Test-ValidTimestamp $fh.resetsAt)) { '推算 ' + (Format-ResetStamp $fh.resetsAt) } else { '已重置' }
+            $flyout.FindName('Ag5hCd').Text = if ($fh.isActive -and (Test-ValidTimestamp $fh.resetsAt)) { Format-CountdownText $fh.resetsAt } else { '' }
+        }
+
+        if ($null -ne $wk.remainingPercent) {
+            $pairW = Get-SeverityPair ([double]$wk.remainingPercent) $warnPct
+            $agMins += [double]$wk.remainingPercent
+            $flyout.FindName('AgWkVal').Text = ('{0:0.#}%' -f [double]$wk.remainingPercent)
+            $flyout.FindName('AgWkUnit').Text = '剩余'
+            Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) ([double]$wk.remainingPercent) $pairW[0] $pairW[1]
+            $flyout.FindName('AgWkReset').Text = if (Test-ValidTimestamp $wk.resetsAt) { '重置 ' + (Format-ResetStamp $wk.resetsAt) } else { '自然周' }
+            $flyout.FindName('AgWkCd').Text = if (Test-ValidTimestamp $wk.resetsAt) { Format-CountdownText $wk.resetsAt } else { '' }
+        } else {
+            $flyout.FindName('AgWkVal').Text = Format-CompactTokens ([double]$wk.netTokens)
+            $flyout.FindName('AgWkUnit').Text = '净Token'
+            $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+            $elapsedW = if ((Test-ValidTimestamp $wk.windowStart) -and (Test-ValidTimestamp $wk.resetsAt)) { (($nowMs - $wk.windowStart) / ($wk.resetsAt - $wk.windowStart)) * 100.0 } else { 0.0 }
+            Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) $elapsedW '#38BDF8' '#818CF8'
+            $flyout.FindName('AgWkReset').Text = '周一 ' + (Format-ResetStamp $wk.resetsAt)
+            $flyout.FindName('AgWkCd').Text = Format-CountdownText $wk.resetsAt
+        }
+
+        $footParts = @()
+        if ($ag.thirdParty -and $ag.thirdParty.weekly -and $null -ne $ag.thirdParty.weekly.remainingPercent -and -not $ag.thirdParty.weekly.isExpired) {
+            $tp = $ag.thirdParty.weekly
+            $tpReset = if (Test-ValidTimestamp $tp.resetsAt) { " ($(Format-ResetStamp $tp.resetsAt))" } else { '' }
+            $footParts += ('3P周余 {0:0}%{1}' -f [double]$tp.remainingPercent, $tpReset)
+        }
+        $footParts += ("$($ag.machines.Count)设备 5h:" + (Format-CompactTokens ([double]$fh.netTokens)) + " / 周:" + (Format-CompactTokens ([double]$wk.netTokens)))
+        if ($ag.archiveError) { $footParts += '跨设备暂不可读' }
+        $flyout.FindName('AgFootLine').Text = ($footParts -join '  ·  ')
+
+        if ($null -ne $fh.remainingPercent -and $null -ne $wk.remainingPercent) {
+            $minAg = ($agMins | Measure-Object -Minimum).Minimum
+            $agDotColor = Get-SeverityHex $minAg $warnPct
+            $pillAgText = ('AGY {0:0}·{1:0}%' -f [double]$fh.remainingPercent, [double]$wk.remainingPercent)
+        } else {
+            $pillAgText = ('AGY {0}/{1}' -f (Format-CompactTokens ([double]$fh.netTokens)), (Format-CompactTokens ([double]$wk.netTokens)))
+        }
+    } else {
+        $agDotColor = if ($ag -and $ag.status -eq 'error') { '#EF4444' } else { '#64748B' }
+        $flyout.FindName('AgSourceText').Text = if ($ag -and $ag.status -eq 'error') { '读取失败' } else { '无数据' }
+        $flyout.FindName('Ag5hVal').Text = '--'; $flyout.FindName('Ag5hUnit').Text = ''
+        $flyout.FindName('AgWkVal').Text = '--'; $flyout.FindName('AgWkUnit').Text = ''
+        Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) 0 '#64748B' '#64748B'
+        Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) 0 '#64748B' '#64748B'
+        $flyout.FindName('AgFootLine').Text = if ($ag.error) { $ag.error } else { '暂无记录' }
+    }
+    $pill.FindName('PillAgDot').Fill = Convert-HexBrush $agDotColor
+    $pill.FindName('PillAgText').Text = $pillAgText
+
+    # --- 3. DEEPSEEK ---
+    $ds = $Status.deepseek
+    $dsDotColor = '#A78BFA'
+    $pillDsText = 'DS --'
+    $keyTagMap = @{ 'user_env' = '系统变量'; 'env' = '环境变量'; 'config' = '本机配置'; 'deepseek_config' = 'DS配置'; 'none' = '' }
+    $flyout.FindName('DsKeySourceText').Text = if ($ds.keySource -and $keyTagMap[$ds.keySource]) { $keyTagMap[$ds.keySource] } else { '' }
+
+    if ($ds -and $ds.status -eq 'ok' -and $ds.balances -and $ds.balances.Count -gt 0) {
+        $b = $ds.balances | Where-Object { $_.currency -eq 'CNY' } | Select-Object -First 1
+        if (-not $b) { $b = $ds.balances[0] }
+        $sym = if ($b.currency -eq 'USD') { '$' } else { '¥' }
+        $tot = [double]$b.totalBalance
+        $flyout.FindName('DsCurrencyText').Text = $b.currency
+        $flyout.FindName('DsBalanceVal').Text = ($sym + ('{0:0.00}' -f $tot))
+        $flyout.FindName('DsSubText').Text = ("充值 $sym{0:0.00}  ·  赠送 $sym{1:0.00}" -f [double]$b.toppedUpBalance, [double]$b.grantedBalance)
+        $isLow = (-not $ds.isAvailable) -or ($tot -le $lowDs)
+        $dsDotColor = if ($isLow) { '#EF4444' } else { '#34D399' }
+        $flyout.FindName('DsStatusText').Text = if (-not $ds.isAvailable) { '余额不足' } elseif ($isLow) { '偏低' } else { '可用' }
+        $flyout.FindName('DsStatusText').Foreground = Convert-HexBrush $(if ($isLow) { '#FB7185' } else { '#34D399' })
+        $flyout.FindName('DsStatusTag').Background = Convert-HexBrush $(if ($isLow) { '#31151B' } else { '#102921' })
+        $flyout.FindName('DsStatusTag').BorderBrush = Convert-HexBrush $(if ($isLow) { '#6B1D2B' } else { '#1A493A' })
+        $pillDsText = ("DS $sym{0:0.00}" -f $tot)
+    } elseif ($ds -and $ds.status -eq 'unconfigured') {
+        $dsDotColor = '#64748B'
+        $flyout.FindName('DsStatusText').Text = '未配置'
+        $flyout.FindName('DsBalanceVal').Text = '未配置 Key'
+        $flyout.FindName('DsSubText').Text = '点右上角设置填入或配置环境变量'
+        $pillDsText = 'DS 未配'
+    } else {
+        $dsDotColor = '#EF4444'
+        $flyout.FindName('DsStatusText').Text = '异常'
+        $flyout.FindName('DsBalanceVal').Text = '--'
+        $flyout.FindName('DsSubText').Text = if ($ds.error) { $ds.error } else { '请求失败' }
+        $pillDsText = 'DS 异常'
+    }
+    $pill.FindName('PillDsDot').Fill = Convert-HexBrush $dsDotColor
+    $pill.FindName('PillDsText').Text = $pillDsText
+
+    $gColor = '#34D399'
+    if ($cxDotColor -eq '#EF4444' -or $agDotColor -eq '#EF4444' -or $dsDotColor -eq '#EF4444') { $gColor = '#EF4444' }
+    elseif ($cxDotColor -eq '#F59E0B' -or $agDotColor -eq '#F59E0B' -or $dsDotColor -eq '#F59E0B') { $gColor = '#F59E0B' }
+    $flyout.FindName('GlobalDot').Fill = Convert-HexBrush $gColor
+}
+
+function Update-WpfCountdowns($flyout, $Status) {
+    if (-not $flyout -or -not $flyout.IsVisible -or -not $Status) { return }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    if ($Status.codex -and $Status.codex.status -eq 'ok') {
+        $p = $Status.codex.primary
+        $s = $Status.codex.secondary
+        if ($p -and (Test-ValidTimestamp $p.resetsAt)) {
+            $flyout.FindName('Cx5hCd').Text = if ($nowMs -ge [double]$p.resetsAt) { '' } else { Format-CountdownText $p.resetsAt }
+        }
+        if ($s -and (Test-ValidTimestamp $s.resetsAt)) {
+            $flyout.FindName('CxWkCd').Text = if ($nowMs -ge [double]$s.resetsAt) { '' } else { Format-CountdownText $s.resetsAt }
+        }
+    }
+    if ($Status.antigravity -and $Status.antigravity.status -eq 'ok') {
+        $fh = $Status.antigravity.fiveHour
+        $wk = $Status.antigravity.weekly
+        if ($fh -and (Test-ValidTimestamp $fh.resetsAt)) { $flyout.FindName('Ag5hCd').Text = Format-CountdownText $fh.resetsAt }
+        if ($wk -and (Test-ValidTimestamp $wk.resetsAt)) { $flyout.FindName('AgWkCd').Text = Format-CountdownText $wk.resetsAt }
+    }
+}

@@ -1,0 +1,21 @@
+{
+  "port": 18765,
+  "deepseekApiKey": "",
+  "deepseekLowBalance": 10,
+  "codexWarnRemainingPct": 20,
+  "refreshIntervalSec": 60,
+  "deepseekPollSec": 300,
+  "antigravityOfficialPollSec": 600,
+  "uiMode": "pill",
+  "flyoutPinned": true,
+  "pillX": null,
+  "pillY": null,
+  "antigravity": {
+    "dataDir": "",
+    "mergeCrossDevice": true,
+    "fiveHourCapUsd": 0,
+    "weeklyCapUsd": 0,
+    "fiveHourResetAnchor": "",
+    "weeklyResetAnchor": ""
+  }
+}

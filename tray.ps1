@@ -1,0 +1,711 @@
+﻿param([switch]$OpenWindow)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName PresentationCore
+Add-Type -AssemblyName WindowsBase
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Net.Http
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class QuotaTrayWin32 {
+    [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+}
+'@
+
+. (Join-Path $PSScriptRoot 'wpf-ui.ps1')
+
+$script:LogPath = Join-Path $PSScriptRoot 'tray.log'
+function Write-TrayLog([string]$Msg) {
+    try {
+        $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Msg
+        Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
+    } catch { }
+}
+
+$port = 18765
+foreach ($name in 'config.json', 'config.example.json') {
+    $file = Join-Path $PSScriptRoot $name
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    try {
+        $value = (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).port
+        if (($value -is [int] -or $value -is [long] -or $value -is [double]) -and
+            $value -ge 1 -and $value -le 65535 -and $value -eq [Math]::Truncate($value)) {
+            $port = [int]$value
+        }
+    } catch { }
+    break
+}
+$baseUrl = "http://127.0.0.1:$port"
+$startupShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\AI Quota Monitor.lnk'
+$script:InstanceToken = [Guid]::NewGuid().ToString('N')
+$script:SpawnedServerPid = $null
+$script:ServerVerified = $false
+
+function Find-Node {
+    $command = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    foreach ($candidate in @($command.Source, 'D:\nodejs\node.exe',
+        "$env:ProgramFiles\nodejs\node.exe", "$env:LOCALAPPDATA\antigravity-node\node.exe")) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return $candidate }
+    }
+    throw '未找到 Node.js。'
+}
+
+function Get-HealthProbe {
+    try {
+        return Invoke-RestMethod -Uri "$baseUrl/api/health" -TimeoutSec 1
+    } catch {
+        return $null
+    }
+}
+
+function Test-OwnedServer {
+    $health = Get-HealthProbe
+    if (-not $health) { return @{ state = 'down' } }
+    if ($health.ok -ne $true -or $health.app -ne 'ai-quota-monitor' -or [int]$health.port -ne $port -or [int]$health.pid -le 0) {
+        return @{ state = 'foreign' }
+    }
+    if ($script:SpawnedServerPid) {
+        if ([int]$health.pid -eq $script:SpawnedServerPid -and $health.instanceToken -eq $script:InstanceToken) {
+            return @{ state = 'owned' }
+        }
+        return @{ state = 'foreign' }
+    }
+    # Reusing a pre-existing instance: verify appRoot and OS process identity
+    if ($health.appRoot -ne $PSScriptRoot) { return @{ state = 'foreign' } }
+    try {
+        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$health.pid)" -ErrorAction SilentlyContinue
+        if ($proc -and $proc.Name -eq 'node.exe' -and $proc.CommandLine -like '*server.mjs*') {
+            return @{ state = 'owned' }
+        }
+    } catch { }
+    return @{ state = 'foreign' }
+}
+
+function Set-StartupShortcut([bool]$Enable) {
+    if ($Enable) {
+        $shell = New-Object -ComObject WScript.Shell
+        $shortcut = $shell.CreateShortcut($startupShortcut)
+        $shortcut.TargetPath = Join-Path $env:SystemRoot 'System32\wscript.exe'
+        $launcher = Join-Path $PSScriptRoot 'start.vbs'
+        $shortcut.Arguments = """$launcher"" --tray-only"
+        $shortcut.WorkingDirectory = $PSScriptRoot
+        $shortcut.Save()
+    } elseif (Test-Path -LiteralPath $startupShortcut -PathType Leaf) {
+        Remove-Item -LiteralPath $startupShortcut -Force
+    }
+    if ($script:StartupMenuItem) {
+        $script:StartupMenuItem.Checked = Test-Path -LiteralPath $startupShortcut -PathType Leaf
+    }
+}
+
+function New-GaugeIcon([string]$State) {
+    $palettes = @{
+        green = @{
+            Arcs = @(
+                @{ Start = -134; Sweep = 88; C1 = '#34D399'; C2 = '#10B981'; Angle = 0 },
+                @{ Start = -14;  Sweep = 88; C1 = '#38BDF8'; C2 = '#0284C7'; Angle = 120 },
+                @{ Start = 106;  Sweep = 88; C1 = '#C084FC'; C2 = '#7C3AED'; Angle = 240 }
+            )
+            Star1 = '#FFFFFF'; Star2 = '#BAE6FD'; Halo = '#38BDF8'; HaloAlpha = 36
+        }
+        amber = @{
+            Arcs = @(
+                @{ Start = -134; Sweep = 88; C1 = '#FDE68A'; C2 = '#F59E0B'; Angle = 0 },
+                @{ Start = -14;  Sweep = 88; C1 = '#FBBF24'; C2 = '#EA580C'; Angle = 120 },
+                @{ Start = 106;  Sweep = 88; C1 = '#FCD34D'; C2 = '#D97706'; Angle = 240 }
+            )
+            Star1 = '#FFFBEB'; Star2 = '#FCD34D'; Halo = '#F59E0B'; HaloAlpha = 42
+        }
+        red = @{
+            Arcs = @(
+                @{ Start = -134; Sweep = 88; C1 = '#FDA4AF'; C2 = '#EF4444'; Angle = 0 },
+                @{ Start = -14;  Sweep = 88; C1 = '#FB7185'; C2 = '#DC2626'; Angle = 120 },
+                @{ Start = 106;  Sweep = 88; C1 = '#FCA5A5'; C2 = '#E11D48'; Angle = 240 }
+            )
+            Star1 = '#FFF1F2'; Star2 = '#FDA4AF'; Halo = '#EF4444'; HaloAlpha = 46
+        }
+    }
+    $pal = if ($palettes.ContainsKey($State)) { $palettes[$State] } else { $palettes['green'] }
+
+    $hi = New-Object System.Drawing.Bitmap 128, 128, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $lo = New-Object System.Drawing.Bitmap 64, 64, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [System.Drawing.Graphics]::FromImage($hi)
+    $gLo = [System.Drawing.Graphics]::FromImage($lo)
+    $starPath = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $disposables = New-Object System.Collections.Generic.List[IDisposable]
+    $handle = [IntPtr]::Zero
+    try {
+        $g.Clear([System.Drawing.Color]::Transparent)
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+
+        $haloBase = [System.Drawing.ColorTranslator]::FromHtml($pal.Halo)
+        $haloBrush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb([int]$pal.HaloAlpha, $haloBase.R, $haloBase.G, $haloBase.B))
+        $disposables.Add($haloBrush)
+        $g.FillEllipse($haloBrush, 30, 30, 68, 68)
+
+        $arcRect = New-Object System.Drawing.RectangleF 14, 14, 100, 100
+        foreach ($arc in $pal.Arcs) {
+            $c1 = [System.Drawing.ColorTranslator]::FromHtml($arc.C1)
+            $c2 = [System.Drawing.ColorTranslator]::FromHtml($arc.C2)
+            $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $arcRect, $c1, $c2, ([float]$arc.Angle)
+            $pen = New-Object System.Drawing.Pen $brush, 15.0
+            $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+            $disposables.Add($brush)
+            $disposables.Add($pen)
+            $g.DrawArc($pen, $arcRect, [float]$arc.Start, [float]$arc.Sweep)
+        }
+
+        $starPath.AddBezier(64, 34, 64, 55, 73, 64, 94, 64)
+        $starPath.AddBezier(94, 64, 73, 64, 64, 73, 64, 94)
+        $starPath.AddBezier(64, 94, 64, 73, 55, 64, 34, 64)
+        $starPath.AddBezier(34, 64, 55, 64, 64, 55, 64, 34)
+        $starPath.CloseFigure()
+
+        $starRect = New-Object System.Drawing.RectangleF 34, 34, 60, 60
+        $s1 = [System.Drawing.ColorTranslator]::FromHtml($pal.Star1)
+        $s2 = [System.Drawing.ColorTranslator]::FromHtml($pal.Star2)
+        $starBrush = New-Object System.Drawing.Drawing2D.LinearGradientBrush $starRect, $s1, $s2, 45.0
+        $disposables.Add($starBrush)
+        $g.FillPath($starBrush, $starPath)
+
+        $gLo.Clear([System.Drawing.Color]::Transparent)
+        $gLo.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+        $gLo.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        $gLo.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+        $gLo.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+        $gLo.DrawImage($hi, 0, 0, 64, 64)
+
+        $handle = $lo.GetHicon()
+        $icon = [System.Drawing.Icon]::FromHandle($handle)
+        return $icon.Clone()
+    } finally {
+        if ($handle -ne [IntPtr]::Zero) { [void][QuotaTrayWin32]::DestroyIcon($handle) }
+        foreach ($d in $disposables) { $d.Dispose() }
+        $starPath.Dispose()
+        $gLo.Dispose()
+        $g.Dispose()
+        $lo.Dispose()
+        $hi.Dispose()
+    }
+}
+
+function Set-TrayState([string]$Color, [string]$Tip) {
+    if (-not $script:NotifyIcon) { return }
+    $script:NotifyIcon.Icon = $script:Icons[$Color]
+    if ($Tip.Length -gt 63) { $Tip = $Tip.Substring(0, 63) }
+    $script:NotifyIcon.Text = $Tip
+}
+
+function Show-TrayNotice([string]$Source, [string]$Message) {
+    $now = [DateTime]::UtcNow
+    if ($script:LastNotice.ContainsKey($Source) -and ($now - $script:LastNotice[$Source]).TotalMinutes -lt 30) { return }
+    $script:NotifyIcon.ShowBalloonTip(5000, 'AI Quota Monitor', $Message, [System.Windows.Forms.ToolTipIcon]::Warning)
+    $script:LastNotice[$Source] = $now
+}
+
+function Update-TraySummary($Status) {
+    if (-not $Status) {
+        Set-TrayState 'red' 'AI Quota Monitor · 服务离线'
+        return
+    }
+    $color = 'green'
+    $warn = if ($null -ne $Status.config.codexWarnRemainingPct) { [double]$Status.config.codexWarnRemainingPct } else { 20.0 }
+    $lowDs = if ($null -ne $Status.config.deepseekLowBalance) { [double]$Status.config.deepseekLowBalance } else { 10.0 }
+    $lines = @()
+    $notices = @{}
+
+    # Line 1: Codex (handle primary & secondary independently)
+    $cx = $Status.codex
+    if ($cx -and $cx.status -eq 'ok') {
+        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        $cxParts = @()
+        $cxMins = @()
+        foreach ($item in @(@{ k = '5h'; w = $cx.primary }, @{ k = 'W'; w = $cx.secondary })) {
+            $w = $item.w
+            if ($null -eq $w -or $null -eq $w.remainingPercent) { continue }
+            $hasReset = Test-ValidTimestamp $w.resetsAt
+            $expired = $hasReset -and ($nowMs -ge [double]$w.resetsAt)
+            $rem = if ($expired) { 100 } else { [math]::Round([double]$w.remainingPercent) }
+            $cxParts += ("{0}:{1}%" -f $item.k, $rem)
+            if (-not $expired) { $cxMins += $rem }
+        }
+        if ($cxParts.Count -gt 0) {
+            $lines += ('GPT ' + ($cxParts -join ' '))
+            if ($cxMins.Count -gt 0) {
+                $minCx = ($cxMins | Measure-Object -Minimum).Minimum
+                if ($minCx -le $warn) { $notices['codex'] = "ChatGPT 剩余额度较低 (${minCx}%)" }
+                if ($minCx -le 10) { $color = 'red' } elseif ($minCx -le $warn -and $color -eq 'green') { $color = 'amber' }
+            }
+        } else {
+            $lines += 'GPT 无数据'
+        }
+    } else {
+        $lines += 'GPT 无记录'
+    }
+
+    # Line 2: Antigravity
+    $ag = $Status.antigravity
+    if ($ag -and $ag.status -eq 'ok') {
+        $fh = $ag.fiveHour
+        $wk = $ag.weekly
+        if ($null -ne $fh.remainingPercent -and $null -ne $wk.remainingPercent) {
+            $a5 = [math]::Round([double]$fh.remainingPercent)
+            $aw = [math]::Round([double]$wk.remainingPercent)
+            $lines += ("AGY 5h:{0}% W:{1}%" -f $a5, $aw)
+            $minAg = [math]::Min($a5, $aw)
+            if (-not $ag.officialStale -and $minAg -le $warn) { $notices['antigravity'] = "Antigravity 剩余额度较低 (${minAg}%)" }
+            if ($minAg -le 10) { $color = 'red' } elseif ($minAg -le $warn -and $color -eq 'green') { $color = 'amber' }
+        } else {
+            $t5 = Format-CompactTokens ([double]$fh.netTokens)
+            $tw = Format-CompactTokens ([double]$wk.netTokens)
+            $lines += ("AGY 5h:{0} W:{1}" -f $t5, $tw)
+        }
+    } else {
+        $lines += 'AGY 无记录'
+    }
+
+    # Line 3: DeepSeek
+    $ds = $Status.deepseek
+    if ($ds -and $ds.status -eq 'ok' -and $ds.balances -and $ds.balances.Count -gt 0) {
+        $b = $ds.balances | Where-Object { $_.currency -eq 'CNY' } | Select-Object -First 1
+        if (-not $b) { $b = $ds.balances[0] }
+        $sym = if ($b.currency -eq 'USD') { '$' } else { '¥' }
+        $tot = [double]$b.totalBalance
+        $lines += ("DS {0}{1:0.00}" -f $sym, $tot)
+        if (-not $ds.isAvailable -or $tot -le $lowDs) {
+            $notices['deepseek'] = ("DeepSeek 余额较低: {0}{1:0.00}" -f $sym, $tot)
+            $color = 'red'
+        }
+    } elseif ($ds -and $ds.status -eq 'unconfigured') {
+        $lines += 'DS 未配置'
+    } else {
+        $lines += 'DS 异常'
+        if ($color -eq 'green') { $color = 'amber' }
+    }
+
+    Set-TrayState $color ($lines -join "`n")
+    foreach ($n in $notices.GetEnumerator()) { Show-TrayNotice $n.Key $n.Value }
+}
+
+$script:HttpClient = New-Object System.Net.Http.HttpClient
+$script:HttpClient.Timeout = [TimeSpan]::FromSeconds(25)
+
+function Start-AsyncStatusFetch([bool]$ForceRefresh) {
+    if (-not $script:ServerVerified) { return }
+    if ($script:ActiveHttpTask) {
+        if ($ForceRefresh) { $script:PendingForceRefresh = $true }
+        return
+    }
+    $req = $null
+    try {
+        $url = if ($ForceRefresh) { "$baseUrl/api/refresh" } else { "$baseUrl/api/status" }
+        $method = if ($ForceRefresh) { [System.Net.Http.HttpMethod]::Post } else { [System.Net.Http.HttpMethod]::Get }
+        $req = New-Object System.Net.Http.HttpRequestMessage($method, $url)
+        if ($ForceRefresh) {
+            $req.Content = New-Object System.Net.Http.StringContent('{}', [System.Text.Encoding]::UTF8, 'application/json')
+        }
+        $script:ActiveHttpTask = $script:HttpClient.SendAsync($req)
+        $script:ActiveHttpReq = $req
+    } catch {
+        if ($req) { $req.Dispose() }
+        $script:ActiveHttpTask = $null
+        $script:ActiveHttpReq = $null
+        Write-TrayLog "Start-AsyncStatusFetch failed: $($_.Exception.Message)"
+        $script:IsOffline = $true
+        Update-WpfOffline $script:FlyoutWin $script:PillWin
+        Update-TraySummary $null
+    }
+}
+
+function Poll-AsyncResult {
+    if (-not $script:ActiveHttpTask) { return }
+    if (-not $script:ActiveHttpTask.IsCompleted) { return }
+    $task = $script:ActiveHttpTask
+    $req = $script:ActiveHttpReq
+    $script:ActiveHttpTask = $null
+    $script:ActiveHttpReq = $null
+    $resp = $null
+    try {
+        if ($task.IsFaulted -or $task.IsCanceled) {
+            Write-TrayLog 'HTTP task faulted'
+            $script:IsOffline = $true
+            Update-WpfOffline $script:FlyoutWin $script:PillWin
+            Update-TraySummary $null
+            return
+        }
+        $resp = $task.GetAwaiter().GetResult()
+        if (-not $resp.IsSuccessStatusCode) {
+            Write-TrayLog "HTTP status $($resp.StatusCode)"
+            $script:IsOffline = $true
+            Update-WpfOffline $script:FlyoutWin $script:PillWin
+            Update-TraySummary $null
+            return
+        }
+        $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $jsonText = [System.Text.Encoding]::UTF8.GetString($bytes)
+        $st = $jsonText | ConvertFrom-Json
+        $script:IsOffline = $false
+        $script:LatestStatus = $st
+
+        if ($st.config -and $st.config.refreshIntervalSec -and $pollTimer) {
+            $sec = [math]::Max(15, [int]$st.config.refreshIntervalSec)
+            if ($pollTimer.Interval.TotalSeconds -ne $sec) {
+                $pollTimer.Interval = [TimeSpan]::FromSeconds($sec)
+            }
+        }
+
+        if (-not $script:ConfigAppliedOnce -and $st.config) {
+            $script:ConfigAppliedOnce = $true
+            $script:FlyoutPinned = if ($null -ne $st.config.flyoutPinned) { [bool]$st.config.flyoutPinned } else { $true }
+            $script:FlyoutWin.Topmost = $script:FlyoutPinned
+            if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
+            if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
+                $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
+                if (Test-PointVisibleOnAnyScreen $px $py 290 46 $script:PillWin) {
+                    $script:PillWin.Left = $px
+                    $script:PillWin.Top = $py
+                }
+            }
+            if ($st.config.uiMode -eq 'pill') {
+                Show-PillWindow
+            } else {
+                Hide-PillWindow
+            }
+            if ($script:FlyoutWin.IsVisible) {
+                Position-FlyoutWindow $script:FlyoutWin $script:PillWin
+            }
+        }
+        Update-WpfViews $script:FlyoutWin $script:PillWin $st
+        Update-TraySummary $st
+    } catch {
+        Write-TrayLog "Poll-AsyncResult failed: $($_.Exception.Message)"
+        $script:IsOffline = $true
+        Update-WpfOffline $script:FlyoutWin $script:PillWin
+        Update-TraySummary $null
+    } finally {
+        if ($resp) { $resp.Dispose() }
+        if ($req) { $req.Dispose() }
+        if ($script:PendingForceRefresh) {
+            $script:PendingForceRefresh = $false
+            Start-AsyncStatusFetch -ForceRefresh $true
+        }
+    }
+}
+
+function Save-UiPrefsAsync([hashtable]$Patch) {
+    if (-not $script:ServerVerified) { return }
+    try {
+        $json = $Patch | ConvertTo-Json -Compress
+        $content = New-Object System.Net.Http.StringContent($json, [System.Text.Encoding]::UTF8, 'application/json')
+        $t = $script:HttpClient.PostAsync("$baseUrl/api/config", $content)
+        $null = $t.ContinueWith([Action[System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]]]{
+            param($done)
+            try { if ($done.Status -eq 'RanToCompletion' -and $done.Result) { $done.Result.Dispose() } } catch { }
+            $content.Dispose()
+        })
+    } catch { }
+}
+
+function Show-FlyoutWindow([switch]$Toggle) {
+    if ($Toggle -and $script:FlyoutWin.IsVisible) {
+        $script:FlyoutWin.Hide()
+        return
+    }
+    $script:FlyoutWin.Topmost = $script:FlyoutPinned
+    if (-not $script:FlyoutWin.IsVisible) {
+        $script:FlyoutWin.Show()
+    }
+    $script:FlyoutWin.UpdateLayout()
+    Position-FlyoutWindow $script:FlyoutWin $script:PillWin
+    if ($script:IsOffline) { Update-WpfOffline $script:FlyoutWin $script:PillWin }
+    elseif ($script:LatestStatus) { Update-WpfViews $script:FlyoutWin $script:PillWin $script:LatestStatus }
+    $script:FlyoutWin.Activate() | Out-Null
+    try {
+        $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($script:FlyoutWin)).Handle
+        if ($hwnd -ne [IntPtr]::Zero) { [void][QuotaTrayWin32]::SetForegroundWindow($hwnd) }
+    } catch { }
+}
+
+function Show-PillWindow {
+    if (-not $script:PillWin.IsVisible) {
+        $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
+        if ($null -eq $script:PillWin.Left -or [double]::IsNaN($script:PillWin.Left) -or
+            -not (Test-PointVisibleOnAnyScreen $script:PillWin.Left $script:PillWin.Top 290 46 $script:PillWin)) {
+            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 320)
+            $script:PillWin.Top = [math]::Max($wa.Top + 12, $wa.Bottom - 56)
+        }
+        $script:PillWin.Topmost = $true
+        $script:PillWin.Show()
+        $script:PillWin.UpdateLayout()
+    }
+    if ($script:PillMenuItem) { $script:PillMenuItem.Checked = $true }
+}
+
+function Hide-PillWindow {
+    if ($script:PillWin.IsVisible) { $script:PillWin.Hide() }
+    if ($script:PillMenuItem) { $script:PillMenuItem.Checked = $false }
+}
+
+# Session-local single instance guard (no cross-session conflict, no hardcoded path kill)
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, 'Local\AIQuotaMonitorTray', [ref]$created)
+if (-not $created) {
+    for ($i = 0; $i -lt 10; $i++) {
+        try {
+            $ev = [System.Threading.EventWaitHandle]::OpenExisting('Local\AIQuotaMonitorShowEvent')
+            [void]$ev.Set()
+            $ev.Dispose()
+            break
+        } catch {
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    $mutex.Dispose()
+    return
+}
+
+$showEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\AIQuotaMonitorShowEvent')
+$serverProcess = $null
+$script:NotifyIcon = $null
+$script:Icons = @{}
+$script:LastNotice = @{}
+$script:LatestStatus = $null
+$script:ActiveHttpTask = $null
+$script:ActiveHttpReq = $null
+$script:PendingForceRefresh = $false
+$script:IsOffline = $false
+$script:IsExiting = $false
+$script:FlyoutPinned = $true
+$script:SettingsOpen = $false
+$script:ConfigAppliedOnce = $false
+
+try {
+    $probe = Test-OwnedServer
+    if ($probe.state -eq 'owned') {
+        $script:ServerVerified = $true
+    } elseif ($probe.state -eq 'foreign') {
+        Write-TrayLog "Port $port is occupied by an unrecognized process; aborting startup."
+        [System.Windows.MessageBox]::Show("本地端口 $port 已被其他程序占用，AI Quota Monitor 无法安全启动。", 'AI Quota Monitor') | Out-Null
+        return
+    } else {
+        $start = New-Object System.Diagnostics.ProcessStartInfo
+        $start.FileName = Find-Node
+        $start.Arguments = 'server.mjs'
+        $start.WorkingDirectory = $PSScriptRoot
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.EnvironmentVariables['AI_QUOTA_INSTANCE_TOKEN'] = $script:InstanceToken
+        $serverProcess = [System.Diagnostics.Process]::Start($start)
+        $script:SpawnedServerPid = $serverProcess.Id
+        $deadline = [DateTime]::UtcNow.AddSeconds(6)
+        do {
+            $p2 = Test-OwnedServer
+            if ($p2.state -eq 'owned') {
+                $script:ServerVerified = $true
+                break
+            }
+            Start-Sleep -Milliseconds 150
+        } while ([DateTime]::UtcNow -lt $deadline)
+    }
+
+    if (-not $script:ServerVerified) {
+        Write-TrayLog "Server failed ownership verification within 6s on port $port."
+        [System.Windows.MessageBox]::Show("本地数据服务未能在 6 秒内就绪或校验未通过（端口 $port）。", 'AI Quota Monitor') | Out-Null
+        return
+    }
+
+    $app = New-Object System.Windows.Application
+    $app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+
+    $script:FlyoutWin = New-FlyoutWindow
+    $script:PillWin = New-PillWindow
+
+    $script:FlyoutWin.add_Closing({
+        param($s, $e)
+        if (-not $script:IsExiting) { $e.Cancel = $true; $s.Hide() }
+    })
+    $script:PillWin.add_Closing({
+        param($s, $e)
+        if (-not $script:IsExiting) { $e.Cancel = $true; $s.Hide() }
+    })
+    $script:FlyoutWin.add_KeyDown({
+        param($s, $e)
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $script:FlyoutWin.Hide() }
+    })
+    $script:FlyoutWin.FindName('HeaderBar').add_MouseLeftButtonDown({
+        param($s, $e)
+        if ($e.ButtonState -eq [System.Windows.Input.MouseButtonState]::Pressed) {
+            try { $script:FlyoutWin.DragMove() } catch { }
+        }
+    })
+    $script:FlyoutWin.FindName('BtnRefresh').add_Click({
+        $script:FlyoutWin.FindName('UpdatedText').Text = '正在同步...'
+        Start-AsyncStatusFetch -ForceRefresh $true
+    })
+    $script:FlyoutWin.FindName('BtnClose').add_Click({ $script:FlyoutWin.Hide() })
+    $script:FlyoutWin.FindName('BtnPin').add_Click({
+        $script:FlyoutPinned = -not $script:FlyoutPinned
+        $script:FlyoutWin.Topmost = $script:FlyoutPinned
+        if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
+        if ($script:LatestStatus) { Update-WpfViews $script:FlyoutWin $script:PillWin $script:LatestStatus }
+        Save-UiPrefsAsync @{ flyoutPinned = $script:FlyoutPinned }
+    })
+    $script:FlyoutWin.FindName('BtnPill').add_Click({
+        if ($script:PillWin.IsVisible) {
+            Hide-PillWindow
+            Save-UiPrefsAsync @{ uiMode = 'flyout' }
+        } else {
+            Show-PillWindow
+            Save-UiPrefsAsync @{ uiMode = 'pill' }
+        }
+    })
+    $script:FlyoutWin.FindName('BtnSettings').add_Click({
+        if (-not $script:LatestStatus) { return }
+        Show-SettingsDialog -Status $script:LatestStatus -BaseUrl $baseUrl -StartupShortcutPath $startupShortcut -ServerVerified $script:ServerVerified -OnSaved {
+            Start-AsyncStatusFetch -ForceRefresh $true
+        }
+    })
+
+    $script:PillDownPos = $null
+    $script:PillWin.add_MouseLeftButtonDown({
+        param($s, $e)
+        $script:PillDownPos = New-Object System.Windows.Point($script:PillWin.Left, $script:PillWin.Top)
+        try { $script:PillWin.DragMove() } catch { }
+        if ($script:PillDownPos) {
+            $dx = [math]::Abs($script:PillWin.Left - $script:PillDownPos.X)
+            $dy = [math]::Abs($script:PillWin.Top - $script:PillDownPos.Y)
+            if ($dx -lt 4 -and $dy -lt 4) {
+                Show-FlyoutWindow -Toggle
+            } else {
+                Save-UiPrefsAsync @{ pillX = [math]::Round($script:PillWin.Left); pillY = [math]::Round($script:PillWin.Top); uiMode = 'pill' }
+            }
+        }
+    })
+    $pillMenu = New-Object System.Windows.Controls.ContextMenu
+    $pmOpen = New-Object System.Windows.Controls.MenuItem; $pmOpen.Header = '展开 / 收起详情面板'
+    $pmOpen.add_Click({ Show-FlyoutWindow -Toggle })
+    $pmRef = New-Object System.Windows.Controls.MenuItem; $pmRef.Header = '立即刷新全部'
+    $pmRef.add_Click({ Start-AsyncStatusFetch -ForceRefresh $true })
+    $pmHide = New-Object System.Windows.Controls.MenuItem; $pmHide.Header = '隐藏悬浮胶囊到托盘'
+    $pmHide.add_Click({ Hide-PillWindow; Save-UiPrefsAsync @{ uiMode = 'flyout' } })
+    $pmExit = New-Object System.Windows.Controls.MenuItem; $pmExit.Header = '退出'
+    $pmExit.add_Click({ $script:IsExiting = $true; $app.Shutdown() })
+    [void]$pillMenu.Items.Add($pmOpen)
+    [void]$pillMenu.Items.Add($pmRef)
+    [void]$pillMenu.Items.Add($pmHide)
+    [void]$pillMenu.Items.Add((New-Object System.Windows.Controls.Separator))
+    [void]$pillMenu.Items.Add($pmExit)
+    $script:PillWin.ContextMenu = $pillMenu
+
+    $script:Icons = @{
+        green = New-GaugeIcon 'green'
+        amber = New-GaugeIcon 'amber'
+        red   = New-GaugeIcon 'red'
+    }
+    $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+    $script:NotifyIcon = New-Object System.Windows.Forms.NotifyIcon
+    $script:NotifyIcon.ContextMenuStrip = $trayMenu
+    Set-TrayState 'amber' 'AI Quota Monitor · 启动中'
+    $script:NotifyIcon.Visible = $true
+
+    $trayMenu.Items.Add('打开 / 隐藏详情面板').add_Click({ Show-FlyoutWindow -Toggle })
+    $script:PillMenuItem = $trayMenu.Items.Add('桌面迷你悬浮胶囊')
+    $script:PillMenuItem.add_Click({
+        if ($script:PillWin.IsVisible) {
+            Hide-PillWindow
+            Save-UiPrefsAsync @{ uiMode = 'flyout' }
+        } else {
+            Show-PillWindow
+            Save-UiPrefsAsync @{ uiMode = 'pill' }
+        }
+    })
+    $script:PinMenuItem = $trayMenu.Items.Add('面板置顶显示')
+    $script:PinMenuItem.Checked = $script:FlyoutPinned
+    $script:PinMenuItem.add_Click({
+        $script:FlyoutPinned = -not $script:FlyoutPinned
+        $script:FlyoutWin.Topmost = $script:FlyoutPinned
+        $script:PinMenuItem.Checked = $script:FlyoutPinned
+        if ($script:LatestStatus) { Update-WpfViews $script:FlyoutWin $script:PillWin $script:LatestStatus }
+        Save-UiPrefsAsync @{ flyoutPinned = $script:FlyoutPinned }
+    })
+    $trayMenu.Items.Add('立即刷新全部').add_Click({ Start-AsyncStatusFetch -ForceRefresh $true })
+    $trayMenu.Items.Add('在浏览器打开网页版').add_Click({ if ($script:ServerVerified) { Start-Process $baseUrl } })
+    $script:StartupMenuItem = $trayMenu.Items.Add('开机自启动')
+    $script:StartupMenuItem.Checked = Test-Path -LiteralPath $startupShortcut -PathType Leaf
+    $script:StartupMenuItem.add_Click({
+        $has = Test-Path -LiteralPath $startupShortcut -PathType Leaf
+        Set-StartupShortcut -Enable (-not $has)
+    })
+    $trayMenu.Items.Add('退出').add_Click({ $script:IsExiting = $true; $app.Shutdown() })
+
+    $script:NotifyIcon.add_MouseClick({
+        param($sender, $event)
+        if ($event.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+            Show-FlyoutWindow -Toggle
+        }
+    })
+
+    $fastTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $fastTimer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $script:TickCounter = 0
+    $fastTimer.add_Tick({
+        Poll-AsyncResult
+        if ($showEvent.WaitOne(0)) {
+            if ($script:LatestStatus -and $script:LatestStatus.config.uiMode -eq 'pill') {
+                Show-PillWindow
+            }
+            Show-FlyoutWindow
+        }
+        $script:TickCounter++
+        if ($script:TickCounter % 2 -eq 0) {
+            Update-WpfCountdowns $script:FlyoutWin $script:LatestStatus
+        }
+    })
+    $fastTimer.Start()
+
+    $pollTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $pollTimer.Interval = [TimeSpan]::FromSeconds(60)
+    $pollTimer.add_Tick({ Start-AsyncStatusFetch -ForceRefresh $false })
+    $pollTimer.Start()
+
+    Start-AsyncStatusFetch -ForceRefresh $false
+    if ($OpenWindow) {
+        Show-FlyoutWindow
+    }
+
+    [void]$app.Run()
+} catch {
+    Write-TrayLog ("Fatal tray error: " + $_.Exception.ToString())
+} finally {
+    $script:IsExiting = $true
+    if ($fastTimer) { $fastTimer.Stop() }
+    if ($pollTimer) { $pollTimer.Stop() }
+    if ($script:HttpClient) { $script:HttpClient.Dispose() }
+    if ($script:FlyoutWin) { $script:FlyoutWin.Close() }
+    if ($script:PillWin) { $script:PillWin.Close() }
+    if ($script:NotifyIcon) {
+        $script:NotifyIcon.Visible = $false
+        $script:NotifyIcon.Dispose()
+    }
+    if ($trayMenu) { $trayMenu.Dispose() }
+    foreach ($icon in $script:Icons.Values) { $icon.Dispose() }
+    if ($serverProcess) {
+        try {
+            if (-not $serverProcess.HasExited) {
+                $serverProcess.Kill()
+                [void]$serverProcess.WaitForExit(3000)
+            }
+        } finally { $serverProcess.Dispose() }
+    }
+    if ($showEvent) { $showEvent.Dispose() }
+    try { $mutex.ReleaseMutex() } catch { }
+    $mutex.Dispose()
+}

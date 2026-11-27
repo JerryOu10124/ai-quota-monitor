@@ -1,0 +1,7 @@
+config.json
+data/
+.edge-profile/
+node_modules/
+*.tgz
+*.log
+*.tmp
