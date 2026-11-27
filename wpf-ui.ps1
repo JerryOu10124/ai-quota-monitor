@@ -447,32 +447,99 @@ function New-PillWindow {
         Title="AI Quota Pill"
         SizeToContent="WidthAndHeight"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True">
-  <Border Margin="8" BorderThickness="1" CornerRadius="16" Padding="13,6.5" Cursor="Hand">
+        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True"
+        SnapsToDevicePixels="True" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
+  <Border Margin="8" BorderThickness="1" CornerRadius="14" Padding="14,7.5" Cursor="Hand">
     <Border.Background>
       <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F0161922" Offset="0"/>
-        <GradientStop Color="#F40B0C11" Offset="1"/>
+        <GradientStop Color="#F2171B26" Offset="0"/>
+        <GradientStop Color="#F60B0D13" Offset="1"/>
       </LinearGradientBrush>
     </Border.Background>
     <Border.BorderBrush>
       <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#484F66" Offset="0"/>
-        <GradientStop Color="#212533" Offset="1"/>
+        <GradientStop Color="#4C546E" Offset="0"/>
+        <GradientStop Color="#222736" Offset="1"/>
       </LinearGradientBrush>
     </Border.BorderBrush>
     <Border.Effect>
       <DropShadowEffect BlurRadius="16" ShadowDepth="3" Color="#000000" Opacity="0.58"/>
     </Border.Effect>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <Ellipse x:Name="PillCxDot" Width="7" Height="7" Fill="#34D399" Margin="0,0,6,0" VerticalAlignment="Center"/>
-      <TextBlock x:Name="PillCxText" Text="GPT --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
-      <Rectangle Width="1" Height="11" Fill="#292E3E" Margin="9,0" VerticalAlignment="Center"/>
-      <Ellipse x:Name="PillAgDot" Width="7" Height="7" Fill="#38BDF8" Margin="0,0,6,0" VerticalAlignment="Center"/>
-      <TextBlock x:Name="PillAgText" Text="AGY --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
-      <Rectangle Width="1" Height="11" Fill="#292E3E" Margin="9,0" VerticalAlignment="Center"/>
-      <Ellipse x:Name="PillDsDot" Width="7" Height="7" Fill="#A78BFA" Margin="0,0,6,0" VerticalAlignment="Center"/>
-      <TextBlock x:Name="PillDsText" Text="DS --" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F1F5F9" VerticalAlignment="Center"/>
+      <!-- Bay 1: GPT -->
+      <Grid MinWidth="96">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="2"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse x:Name="PillCxDot" Width="6.5" Height="6.5" Fill="#34D399" Margin="0,0,5,0" VerticalAlignment="Center"/>
+            <TextBlock Text="GPT" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+            <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
+            <TextBlock x:Name="PillCx5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2">
+          <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Border x:Name="PillCxBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#34D399" HorizontalAlignment="Left"/>
+          </Border>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+            <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
+            <TextBlock x:Name="PillCxWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+
+      <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
+
+      <!-- Bay 2: AGY -->
+      <Grid MinWidth="96">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="2"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid Grid.Row="0">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse x:Name="PillAgDot" Width="6.5" Height="6.5" Fill="#38BDF8" Margin="0,0,5,0" VerticalAlignment="Center"/>
+            <TextBlock Text="AGY" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+            <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
+            <TextBlock x:Name="PillAg5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Grid>
+        <Grid Grid.Row="2">
+          <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
+            <Border x:Name="PillAgBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#38BDF8" HorizontalAlignment="Left"/>
+          </Border>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+            <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
+            <TextBlock x:Name="PillAgWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Grid>
+      </Grid>
+
+      <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
+
+      <!-- Bay 3: DS -->
+      <Grid MinWidth="54">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="2"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <Ellipse x:Name="PillDsDot" Width="6.5" Height="6.5" Fill="#A78BFA" Margin="0,0,5,0" VerticalAlignment="Center"/>
+          <TextBlock Text="DS" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+        </StackPanel>
+        <TextBlock Grid.Row="2" x:Name="PillDsText" Text="--" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+      </Grid>
     </StackPanel>
   </Border>
 </Window>
@@ -687,8 +754,8 @@ function Position-FlyoutWindow($flyout, $pill) {
     $w = if ($flyout.ActualWidth -gt 100) { $flyout.ActualWidth } else { $flyout.Width }
     $h = if ($flyout.ActualHeight -gt 100) { $flyout.ActualHeight } else { 440 }
     if ($pill -and $pill.IsVisible) {
-        $pw = if ($pill.ActualWidth -gt 40) { $pill.ActualWidth } else { 290 }
-        $ph = if ($pill.ActualHeight -gt 16) { $pill.ActualHeight } else { 46 }
+        $pw = if ($pill.ActualWidth -gt 40) { $pill.ActualWidth } else { 342 }
+        $ph = if ($pill.ActualHeight -gt 16) { $pill.ActualHeight } else { 65 }
         $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
         $left = $pill.Left + ($pw - $w) / 2.0
         $left = [math]::Max($wa.Left + 10, [math]::Min($wa.Right - $w - 10, $left))
@@ -704,6 +771,36 @@ function Position-FlyoutWindow($flyout, $pill) {
     }
 }
 
+function Set-PillMetric($tb, [string]$Text, $Pct, [double]$WarnPct) {
+    if (-not $tb) { return }
+    $tb.Text = $Text
+    if ($null -eq $Pct) {
+        $tb.Foreground = Convert-HexBrush '#94A3B8'
+        $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
+    } elseif ([double]$Pct -le 10.0) {
+        $tb.Foreground = Convert-HexBrush '#FB7185'
+        $tb.FontWeight = [System.Windows.FontWeights]::Bold
+    } elseif ([double]$Pct -le $WarnPct) {
+        $tb.Foreground = Convert-HexBrush '#FBBF24'
+        $tb.FontWeight = [System.Windows.FontWeights]::Bold
+    } else {
+        $tb.Foreground = Convert-HexBrush '#F8FAFC'
+        $tb.FontWeight = [System.Windows.FontWeights]::SemiBold
+    }
+}
+
+function Set-PillMiniBar($bar, $Pct, [string]$HexColor) {
+    if (-not $bar) { return }
+    if ($null -eq $Pct) {
+        $bar.Width = 0
+        return
+    }
+    $clamped = [math]::Max(0.0, [math]::Min(100.0, [double]$Pct))
+    $w = if ($clamped -le 0.0) { 0.0 } else { [math]::Max(3.0, [math]::Min(34.0, 34.0 * ($clamped / 100.0))) }
+    $bar.Width = $w
+    $bar.Background = Convert-HexBrush $HexColor
+}
+
 function Update-WpfOffline($flyout, $pill) {
     if (-not $flyout) { return }
     $flyout.FindName('GlobalDot').Fill = Convert-HexBrush '#EF4444'
@@ -715,6 +812,15 @@ function Update-WpfOffline($flyout, $pill) {
         $pill.FindName('PillCxDot').Fill = Convert-HexBrush '#EF4444'
         $pill.FindName('PillAgDot').Fill = Convert-HexBrush '#EF4444'
         $pill.FindName('PillDsDot').Fill = Convert-HexBrush '#EF4444'
+        Set-PillMetric ($pill.FindName('PillCx5hVal')) '--' $null 20.0
+        Set-PillMetric ($pill.FindName('PillCxWkVal')) '--' $null 20.0
+        Set-PillMetric ($pill.FindName('PillAg5hVal')) '--' $null 20.0
+        Set-PillMetric ($pill.FindName('PillAgWkVal')) '--' $null 20.0
+        Set-PillMiniBar ($pill.FindName('PillCxBar')) $null '#EF4444'
+        Set-PillMiniBar ($pill.FindName('PillAgBar')) $null '#EF4444'
+        $dsTb = $pill.FindName('PillDsText')
+        $dsTb.Text = '离线'
+        $dsTb.Foreground = Convert-HexBrush '#FB7185'
     }
 }
 
@@ -745,7 +851,9 @@ function Update-WpfViews($flyout, $pill, $Status) {
     # --- 1. CODEX ---
     $cx = $Status.codex
     $cxDotColor = '#34D399'
-    $pillCxParts = @()
+    $cx5Rem = $null
+    $cxWkRem = $null
+    $cxMinBar = $null
     if ($cx -and $cx.status -eq 'ok') {
         $cxLive = ($cx.source -eq 'live')
         $cxAnyExpired = (($cx.primary -and $cx.primary.isExpired) -or ($cx.secondary -and $cx.secondary.isExpired))
@@ -773,8 +881,8 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $cxMins = @()
         $windows = @(
-            @{ Obj = $cx.primary;   Val = 'Cx5hVal'; Unit = 'Cx5hUnit'; Bar = 'Cx5hBar'; Reset = 'Cx5hReset'; Cd = 'Cx5hCd' }
-            @{ Obj = $cx.secondary; Val = 'CxWkVal'; Unit = 'CxWkUnit'; Bar = 'CxWkBar'; Reset = 'CxWkReset'; Cd = 'CxWkCd' }
+            @{ Key = '5h'; Obj = $cx.primary;   Val = 'Cx5hVal'; Unit = 'Cx5hUnit'; Bar = 'Cx5hBar'; Reset = 'Cx5hReset'; Cd = 'Cx5hCd' }
+            @{ Key = 'wk'; Obj = $cx.secondary; Val = 'CxWkVal'; Unit = 'CxWkUnit'; Bar = 'CxWkBar'; Reset = 'CxWkReset'; Cd = 'CxWkCd' }
         )
         foreach ($w in $windows) {
             $obj = $w.Obj
@@ -784,28 +892,25 @@ function Update-WpfViews($flyout, $pill, $Status) {
                 Set-ProgressBarWidth ($flyout.FindName($w.Bar)) 0 '#64748B' '#64748B'
                 $flyout.FindName($w.Reset).Text = '无数据'
                 $flyout.FindName($w.Cd).Text = ''
-                $pillCxParts += '--'
                 continue
             }
             $hasReset = Test-ValidTimestamp $obj.resetsAt
             $expired = $hasReset -and ($nowMs -ge [double]$obj.resetsAt)
             $rem = if ($expired) { 100.0 } else { [double]$obj.remainingPercent }
             $cxMins += $rem
+            if ($w.Key -eq '5h') { $cx5Rem = $rem } else { $cxWkRem = $rem }
             $pair = Get-SeverityPair $rem $warnPct
             $flyout.FindName($w.Val).Text = ('{0:0.#}%' -f $rem)
             $flyout.FindName($w.Unit).Text = '剩余'
             Set-ProgressBarWidth ($flyout.FindName($w.Bar)) $rem $pair[0] $pair[1]
             $flyout.FindName($w.Reset).Text = if ($expired) { '已重置 · 待同步' } elseif ($hasReset) { '重置 ' + (Format-ResetStamp $obj.resetsAt) } else { '重置未知' }
             $flyout.FindName($w.Cd).Text = if ($expired -or -not $hasReset) { '' } else { Format-CountdownText $obj.resetsAt }
-            $pillCxParts += ('{0:0}' -f $rem)
         }
         if ($cxMins.Count -gt 0) {
-            $minCx = ($cxMins | Measure-Object -Minimum).Minimum
-            $cxDotColor = Get-SeverityHex $minCx $warnPct
-            $pillCxText = 'GPT ' + ($pillCxParts -join '·') + '%'
+            $cxMinBar = ($cxMins | Measure-Object -Minimum).Minimum
+            $cxDotColor = Get-SeverityHex $cxMinBar $warnPct
         } else {
             $cxDotColor = '#64748B'
-            $pillCxText = 'GPT --'
         }
     } else {
         $cxDotColor = if ($cx -and $cx.status -eq 'error') { '#EF4444' } else { '#64748B' }
@@ -817,15 +922,19 @@ function Update-WpfViews($flyout, $pill, $Status) {
         Set-ProgressBarWidth ($flyout.FindName('CxWkBar')) 0 '#64748B' '#64748B'
         $flyout.FindName('Cx5hReset').Text = '无数据'; $flyout.FindName('Cx5hCd').Text = ''
         $flyout.FindName('CxWkReset').Text = '无数据'; $flyout.FindName('CxWkCd').Text = ''
-        $pillCxText = 'GPT --'
     }
     $pill.FindName('PillCxDot').Fill = Convert-HexBrush $cxDotColor
-    $pill.FindName('PillCxText').Text = $pillCxText
+    Set-PillMetric ($pill.FindName('PillCx5hVal')) $(if ($null -ne $cx5Rem) { '{0:0}%' -f $cx5Rem } else { '--' }) $cx5Rem $warnPct
+    Set-PillMetric ($pill.FindName('PillCxWkVal')) $(if ($null -ne $cxWkRem) { '{0:0}%' -f $cxWkRem } else { '--' }) $cxWkRem $warnPct
+    $cxBarColor = if ($cxDotColor -eq '#EF4444') { '#FB7185' } elseif ($cxDotColor -eq '#F59E0B') { '#FBBF24' } else { '#34D399' }
+    Set-PillMiniBar ($pill.FindName('PillCxBar')) $cxMinBar $cxBarColor
 
     # --- 2. ANTIGRAVITY ---
     $ag = $Status.antigravity
     $agDotColor = '#38BDF8'
-    $pillAgText = 'AGY --'
+    $ag5Text = '--'; $ag5Rem = $null
+    $agWkText = '--'; $agWkRem = $null
+    $agMinBar = $null
     if ($ag -and $ag.status -eq 'ok') {
         $fh = $ag.fiveHour
         $wk = $ag.weekly
@@ -845,14 +954,17 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $agMins = @()
         if ($null -ne $fh.remainingPercent) {
             $pair5 = Get-SeverityPair ([double]$fh.remainingPercent) $warnPct
-            $agMins += [double]$fh.remainingPercent
-            $flyout.FindName('Ag5hVal').Text = ('{0:0.#}%' -f [double]$fh.remainingPercent)
+            $ag5Rem = [double]$fh.remainingPercent
+            $ag5Text = ('{0:0}%' -f $ag5Rem)
+            $agMins += $ag5Rem
+            $flyout.FindName('Ag5hVal').Text = ('{0:0.#}%' -f $ag5Rem)
             $flyout.FindName('Ag5hUnit').Text = '剩余'
-            Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) ([double]$fh.remainingPercent) $pair5[0] $pair5[1]
+            Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) $ag5Rem $pair5[0] $pair5[1]
             $flyout.FindName('Ag5hReset').Text = if (Test-ValidTimestamp $fh.resetsAt) { '重置 ' + (Format-ResetStamp $fh.resetsAt) } else { '满额待机' }
             $flyout.FindName('Ag5hCd').Text = if (Test-ValidTimestamp $fh.resetsAt) { Format-CountdownText $fh.resetsAt } else { '' }
         } else {
-            $flyout.FindName('Ag5hVal').Text = Format-CompactTokens ([double]$fh.netTokens)
+            $ag5Text = Format-CompactTokens ([double]$fh.netTokens)
+            $flyout.FindName('Ag5hVal').Text = $ag5Text
             $flyout.FindName('Ag5hUnit').Text = '净Token'
             $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $elapsed = if ($fh.isActive -and (Test-ValidTimestamp $fh.windowStart) -and (Test-ValidTimestamp $fh.resetsAt)) { (($nowMs - $fh.windowStart) / ($fh.resetsAt - $fh.windowStart)) * 100.0 } else { 0.0 }
@@ -863,14 +975,17 @@ function Update-WpfViews($flyout, $pill, $Status) {
 
         if ($null -ne $wk.remainingPercent) {
             $pairW = Get-SeverityPair ([double]$wk.remainingPercent) $warnPct
-            $agMins += [double]$wk.remainingPercent
-            $flyout.FindName('AgWkVal').Text = ('{0:0.#}%' -f [double]$wk.remainingPercent)
+            $agWkRem = [double]$wk.remainingPercent
+            $agWkText = ('{0:0}%' -f $agWkRem)
+            $agMins += $agWkRem
+            $flyout.FindName('AgWkVal').Text = ('{0:0.#}%' -f $agWkRem)
             $flyout.FindName('AgWkUnit').Text = '剩余'
-            Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) ([double]$wk.remainingPercent) $pairW[0] $pairW[1]
+            Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) $agWkRem $pairW[0] $pairW[1]
             $flyout.FindName('AgWkReset').Text = if (Test-ValidTimestamp $wk.resetsAt) { '重置 ' + (Format-ResetStamp $wk.resetsAt) } else { '自然周' }
             $flyout.FindName('AgWkCd').Text = if (Test-ValidTimestamp $wk.resetsAt) { Format-CountdownText $wk.resetsAt } else { '' }
         } else {
-            $flyout.FindName('AgWkVal').Text = Format-CompactTokens ([double]$wk.netTokens)
+            $agWkText = Format-CompactTokens ([double]$wk.netTokens)
+            $flyout.FindName('AgWkVal').Text = $agWkText
             $flyout.FindName('AgWkUnit').Text = '净Token'
             $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
             $elapsedW = if ((Test-ValidTimestamp $wk.windowStart) -and (Test-ValidTimestamp $wk.resetsAt)) { (($nowMs - $wk.windowStart) / ($wk.resetsAt - $wk.windowStart)) * 100.0 } else { 0.0 }
@@ -889,12 +1004,9 @@ function Update-WpfViews($flyout, $pill, $Status) {
         if ($ag.archiveError) { $footParts += '跨设备暂不可读' }
         $flyout.FindName('AgFootLine').Text = ($footParts -join '  ·  ')
 
-        if ($null -ne $fh.remainingPercent -and $null -ne $wk.remainingPercent) {
-            $minAg = ($agMins | Measure-Object -Minimum).Minimum
-            $agDotColor = Get-SeverityHex $minAg $warnPct
-            $pillAgText = ('AGY {0:0}·{1:0}%' -f [double]$fh.remainingPercent, [double]$wk.remainingPercent)
-        } else {
-            $pillAgText = ('AGY {0}/{1}' -f (Format-CompactTokens ([double]$fh.netTokens)), (Format-CompactTokens ([double]$wk.netTokens)))
+        if ($agMins.Count -gt 0) {
+            $agMinBar = ($agMins | Measure-Object -Minimum).Minimum
+            $agDotColor = Get-SeverityHex $agMinBar $warnPct
         }
     } else {
         $agDotColor = if ($ag -and $ag.status -eq 'error') { '#EF4444' } else { '#64748B' }
@@ -906,12 +1018,17 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $flyout.FindName('AgFootLine').Text = if ($ag.error) { $ag.error } else { '暂无记录' }
     }
     $pill.FindName('PillAgDot').Fill = Convert-HexBrush $agDotColor
-    $pill.FindName('PillAgText').Text = $pillAgText
+    Set-PillMetric ($pill.FindName('PillAg5hVal')) $ag5Text $ag5Rem $warnPct
+    Set-PillMetric ($pill.FindName('PillAgWkVal')) $agWkText $agWkRem $warnPct
+    $agBarColor = if ($agDotColor -eq '#EF4444') { '#FB7185' } elseif ($agDotColor -eq '#F59E0B') { '#FBBF24' } else { '#34D399' }
+    Set-PillMiniBar ($pill.FindName('PillAgBar')) $agMinBar $agBarColor
 
     # --- 3. DEEPSEEK ---
     $ds = $Status.deepseek
     $dsDotColor = '#A78BFA'
-    $pillDsText = 'DS --'
+    $pillDsDotColor = '#A78BFA'
+    $pillDsText = '--'
+    $pillDsFg = '#94A3B8'
     $keyTagMap = @{ 'user_env' = '系统变量'; 'env' = '环境变量'; 'config' = '本机配置'; 'deepseek_config' = 'DS配置'; 'none' = '' }
     $flyout.FindName('DsKeySourceText').Text = if ($ds.keySource -and $keyTagMap[$ds.keySource]) { $keyTagMap[$ds.keySource] } else { '' }
 
@@ -925,26 +1042,34 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $flyout.FindName('DsSubText').Text = ("充值 $sym{0:0.00}  ·  赠送 $sym{1:0.00}" -f [double]$b.toppedUpBalance, [double]$b.grantedBalance)
         $isLow = (-not $ds.isAvailable) -or ($tot -le $lowDs)
         $dsDotColor = if ($isLow) { '#EF4444' } else { '#34D399' }
+        $pillDsDotColor = if ($isLow) { '#EF4444' } else { '#A78BFA' }
         $flyout.FindName('DsStatusText').Text = if (-not $ds.isAvailable) { '余额不足' } elseif ($isLow) { '偏低' } else { '可用' }
         $flyout.FindName('DsStatusText').Foreground = Convert-HexBrush $(if ($isLow) { '#FB7185' } else { '#34D399' })
         $flyout.FindName('DsStatusTag').Background = Convert-HexBrush $(if ($isLow) { '#31151B' } else { '#102921' })
         $flyout.FindName('DsStatusTag').BorderBrush = Convert-HexBrush $(if ($isLow) { '#6B1D2B' } else { '#1A493A' })
-        $pillDsText = ("DS $sym{0:0.00}" -f $tot)
+        $pillDsText = ("$sym{0:0.00}" -f $tot)
+        $pillDsFg = if ($isLow) { '#FB7185' } else { '#F8FAFC' }
     } elseif ($ds -and $ds.status -eq 'unconfigured') {
         $dsDotColor = '#64748B'
+        $pillDsDotColor = '#64748B'
         $flyout.FindName('DsStatusText').Text = '未配置'
         $flyout.FindName('DsBalanceVal').Text = '未配置 Key'
         $flyout.FindName('DsSubText').Text = '点右上角设置填入或配置环境变量'
-        $pillDsText = 'DS 未配'
+        $pillDsText = '未配'
+        $pillDsFg = '#94A3B8'
     } else {
         $dsDotColor = '#EF4444'
+        $pillDsDotColor = '#EF4444'
         $flyout.FindName('DsStatusText').Text = '异常'
         $flyout.FindName('DsBalanceVal').Text = '--'
         $flyout.FindName('DsSubText').Text = if ($ds.error) { $ds.error } else { '请求失败' }
-        $pillDsText = 'DS 异常'
+        $pillDsText = '异常'
+        $pillDsFg = '#FB7185'
     }
-    $pill.FindName('PillDsDot').Fill = Convert-HexBrush $dsDotColor
-    $pill.FindName('PillDsText').Text = $pillDsText
+    $pill.FindName('PillDsDot').Fill = Convert-HexBrush $pillDsDotColor
+    $pillDsTb = $pill.FindName('PillDsText')
+    $pillDsTb.Text = $pillDsText
+    $pillDsTb.Foreground = Convert-HexBrush $pillDsFg
 
     $gColor = '#34D399'
     if ($cxDotColor -eq '#EF4444' -or $agDotColor -eq '#EF4444' -or $dsDotColor -eq '#EF4444') { $gColor = '#EF4444' }

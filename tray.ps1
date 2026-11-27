@@ -369,7 +369,7 @@ function Poll-AsyncResult {
             if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
             if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
                 $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
-                if (Test-PointVisibleOnAnyScreen $px $py 290 46 $script:PillWin) {
+                if (Test-PointVisibleOnAnyScreen $px $py 342 65 $script:PillWin) {
                     $script:PillWin.Left = $px
                     $script:PillWin.Top = $py
                 }
@@ -438,9 +438,9 @@ function Show-PillWindow {
     if (-not $script:PillWin.IsVisible) {
         $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
         if ($null -eq $script:PillWin.Left -or [double]::IsNaN($script:PillWin.Left) -or
-            -not (Test-PointVisibleOnAnyScreen $script:PillWin.Left $script:PillWin.Top 290 46 $script:PillWin)) {
-            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 320)
-            $script:PillWin.Top = [math]::Max($wa.Top + 12, $wa.Bottom - 56)
+            -not (Test-PointVisibleOnAnyScreen $script:PillWin.Left $script:PillWin.Top 342 65 $script:PillWin)) {
+            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 356)
+            $script:PillWin.Top = [math]::Max($wa.Top + 12, $wa.Bottom - 76)
         }
         $script:PillWin.Topmost = $true
         $script:PillWin.Show()
