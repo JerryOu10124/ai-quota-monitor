@@ -920,7 +920,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             $cxMins += $rem
             if ($w.Key -eq '5h') { $cx5Rem = $rem } else { $cxWkRem = $rem }
             $pair = Get-SeverityPair $rem $warnPct
-            $flyout.FindName($w.Val).Text = ('{0:0.#}%' -f $rem)
+            $flyout.FindName($w.Val).Text = ('{0:0}%' -f $rem)
             $flyout.FindName($w.Unit).Text = '剩余'
             Set-ProgressBarWidth ($flyout.FindName($w.Bar)) $rem $pair[0] $pair[1]
             $flyout.FindName($w.Reset).Text = if ($expired) { '已重置 · 待同步' } elseif ($hasReset) { '重置 ' + (Format-ResetStamp $obj.resetsAt) } else { '重置未知' }
@@ -977,7 +977,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             $ag5Rem = [double]$fh.remainingPercent
             $ag5Text = ('{0:0}%' -f $ag5Rem)
             $agMins += $ag5Rem
-            $flyout.FindName('Ag5hVal').Text = ('{0:0.#}%' -f $ag5Rem)
+            $flyout.FindName('Ag5hVal').Text = ('{0:0}%' -f $ag5Rem)
             $flyout.FindName('Ag5hUnit').Text = '剩余'
             Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) $ag5Rem $pair5[0] $pair5[1]
             $flyout.FindName('Ag5hReset').Text = if (Test-ValidTimestamp $fh.resetsAt) { '重置 ' + (Format-ResetStamp $fh.resetsAt) } else { '满额待机' }
@@ -998,7 +998,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             $agWkRem = [double]$wk.remainingPercent
             $agWkText = ('{0:0}%' -f $agWkRem)
             $agMins += $agWkRem
-            $flyout.FindName('AgWkVal').Text = ('{0:0.#}%' -f $agWkRem)
+            $flyout.FindName('AgWkVal').Text = ('{0:0}%' -f $agWkRem)
             $flyout.FindName('AgWkUnit').Text = '剩余'
             Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) $agWkRem $pairW[0] $pairW[1]
             $flyout.FindName('AgWkReset').Text = if (Test-ValidTimestamp $wk.resetsAt) { '重置 ' + (Format-ResetStamp $wk.resetsAt) } else { '自然周' }

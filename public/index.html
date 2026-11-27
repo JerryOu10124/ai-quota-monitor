@@ -293,7 +293,7 @@
         var expired = hasReset && now >= w.resetsAt;
         var rem = expired ? 100 : w.remainingPercent;
         var resetText = expired ? "已重置 · 待同步" : (hasReset ? "重置 " + fmtReset(w.resetsAt) : "重置未知");
-        return renderTile(label, rem + "%<small>剩余</small>", rem, barGradient(rem, warn), resetText, expired ? null : w.resetsAt);
+        return renderTile(label, Math.round(rem) + "%<small>剩余</small>", rem, barGradient(rem, warn), resetText, expired ? null : w.resetsAt);
       }
 
       function markOffline(msg) {
@@ -343,17 +343,17 @@
           $("agAge").textContent = fmtAge(ag.officialSnapshotAt);
 
           var fhHtml = fh.remainingPercent != null
-            ? renderTile("5 小时", fh.remainingPercent + "%<small>剩余</small>", fh.remainingPercent, barGradient(fh.remainingPercent, warn), isValidTs(fh.resetsAt) ? "重置 " + fmtReset(fh.resetsAt) : "满额待机", fh.resetsAt)
+            ? renderTile("5 小时", Math.round(fh.remainingPercent) + "%<small>剩余</small>", fh.remainingPercent, barGradient(fh.remainingPercent, warn), isValidTs(fh.resetsAt) ? "重置 " + fmtReset(fh.resetsAt) : "满额待机", fh.resetsAt)
             : renderTile("5 小时", fmtTok(fh.netTokens) + "<small>净Token</small>", fh.isActive ? 50 : 0, "linear-gradient(90deg,#38bdf8,#818cf8)", isValidTs(fh.resetsAt) ? "推算 " + fmtReset(fh.resetsAt) : "已重置", fh.resetsAt);
 
           var wkHtml = wk.remainingPercent != null
-            ? renderTile("每周", wk.remainingPercent + "%<small>剩余</small>", wk.remainingPercent, barGradient(wk.remainingPercent, warn), isValidTs(wk.resetsAt) ? "重置 " + fmtReset(wk.resetsAt) : "自然周", wk.resetsAt)
+            ? renderTile("每周", Math.round(wk.remainingPercent) + "%<small>剩余</small>", wk.remainingPercent, barGradient(wk.remainingPercent, warn), isValidTs(wk.resetsAt) ? "重置 " + fmtReset(wk.resetsAt) : "自然周", wk.resetsAt)
             : renderTile("每周", fmtTok(wk.netTokens) + "<small>净Token</small>", 40, "linear-gradient(90deg,#38bdf8,#818cf8)", "周一 " + fmtReset(wk.resetsAt), wk.resetsAt);
 
           $("agRows").innerHTML = fhHtml + wkHtml;
           var parts = [];
           if (ag.thirdParty && ag.thirdParty.weekly && ag.thirdParty.weekly.remainingPercent != null && !ag.thirdParty.weekly.isExpired) {
-            parts.push("3P周余 " + ag.thirdParty.weekly.remainingPercent + "% (" + fmtReset(ag.thirdParty.weekly.resetsAt) + ")");
+            parts.push("3P周余 " + Math.round(ag.thirdParty.weekly.remainingPercent) + "% (" + fmtReset(ag.thirdParty.weekly.resetsAt) + ")");
           }
           parts.push((ag.machines || []).length + "设备 5h:" + fmtTok(fh.netTokens) + " / 周:" + fmtTok(wk.netTokens));
           if (ag.archiveError) parts.push("跨设备暂不可读");
