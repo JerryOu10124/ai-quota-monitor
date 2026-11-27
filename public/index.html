@@ -291,7 +291,10 @@
 
         var cx = data.codex || {};
         if (cx.status === "ok") {
-          $("cxSrc").className = "tag ok"; $("cxSrc").textContent = "官方精确";
+          var cxLive = cx.source === "live";
+          var cxAnyExpired = Boolean((cx.primary && cx.primary.isExpired) || (cx.secondary && cx.secondary.isExpired));
+          $("cxSrc").className = cxLive ? "tag ok" : (cxAnyExpired ? "tag warn" : "tag");
+          $("cxSrc").textContent = cxLive ? "官方实时" : "本地日志";
           $("cxPlan").textContent = (cx.planType || "PLUS").toUpperCase();
           $("cxAge").textContent = fmtAge(cx.snapshotAt);
           var now = Date.now();

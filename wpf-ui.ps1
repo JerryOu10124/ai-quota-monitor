@@ -747,7 +747,26 @@ function Update-WpfViews($flyout, $pill, $Status) {
     $cxDotColor = '#34D399'
     $pillCxParts = @()
     if ($cx -and $cx.status -eq 'ok') {
-        $flyout.FindName('CxSourceText').Text = '官方精确'
+        $cxLive = ($cx.source -eq 'live')
+        $cxAnyExpired = (($cx.primary -and $cx.primary.isExpired) -or ($cx.secondary -and $cx.secondary.isExpired))
+        $cxTag = $flyout.FindName('CxSourceTag')
+        $cxTagText = $flyout.FindName('CxSourceText')
+        if ($cxLive) {
+            $cxTagText.Text = '官方实时'
+            $cxTagText.Foreground = Convert-HexBrush '#34D399'
+            $cxTag.Background = Convert-HexBrush '#102921'
+            $cxTag.BorderBrush = Convert-HexBrush '#1A493A'
+        } elseif ($cxAnyExpired) {
+            $cxTagText.Text = '本地日志'
+            $cxTagText.Foreground = Convert-HexBrush '#FBBF24'
+            $cxTag.Background = Convert-HexBrush '#2B2110'
+            $cxTag.BorderBrush = Convert-HexBrush '#594119'
+        } else {
+            $cxTagText.Text = '本地日志'
+            $cxTagText.Foreground = Convert-HexBrush '#94A3B8'
+            $cxTag.Background = Convert-HexBrush '#1A1E29'
+            $cxTag.BorderBrush = Convert-HexBrush '#272C3D'
+        }
         $flyout.FindName('CxPlanText').Text = if ($cx.planType) { $cx.planType.ToUpper() } else { 'PLUS' }
         $flyout.FindName('CxAge').Text = Format-PastAge $cx.snapshotAt
 

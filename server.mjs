@@ -79,6 +79,7 @@ async function publicConfig(current) {
     deepseekLowBalance: current.deepseekLowBalance,
     codexWarnRemainingPct: current.codexWarnRemainingPct,
     refreshIntervalSec: current.refreshIntervalSec,
+    codexPollSec: current.codexPollSec,
     deepseekPollSec: current.deepseekPollSec,
     antigravityOfficialPollSec: current.antigravityOfficialPollSec,
     uiMode: current.uiMode,
@@ -103,7 +104,7 @@ function localIsoTimestamp() {
 async function status(force = false, officialSnapshot) {
   const current = config;
   const [codex, antigravity, deepseek] = await Promise.all([
-    getCodexStatus(),
+    getCodexStatus(current, force, APP_ROOT),
     getAntigravityStatus(
       current.antigravity, force, APP_ROOT, current.antigravityOfficialPollSec, officialSnapshot,
     ),
@@ -147,7 +148,7 @@ async function updateConfig(body) {
     next.deepseekApiKey = body.deepseekApiKey.trim();
   }
   for (const field of [
-    'deepseekLowBalance', 'codexWarnRemainingPct', 'refreshIntervalSec', 'deepseekPollSec',
+    'deepseekLowBalance', 'codexWarnRemainingPct', 'refreshIntervalSec', 'codexPollSec', 'deepseekPollSec',
     'antigravityOfficialPollSec',
   ]) {
     if (Number.isFinite(body[field]) && body[field] >= 0) next[field] = body[field];

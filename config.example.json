@@ -4,6 +4,7 @@
   "deepseekLowBalance": 10,
   "codexWarnRemainingPct": 20,
   "refreshIntervalSec": 60,
+  "codexPollSec": 180,
   "deepseekPollSec": 300,
   "antigravityOfficialPollSec": 300,
   "uiMode": "pill",
