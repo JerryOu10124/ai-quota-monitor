@@ -1,6 +1,6 @@
 {
   "name": "ai-quota-monitor",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Zero-dependency Windows native desktop AI quota & balance monitor for ChatGPT (Codex), Antigravity, and DeepSeek.",
   "type": "module",
   "license": "MIT",

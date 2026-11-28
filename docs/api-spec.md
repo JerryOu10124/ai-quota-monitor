@@ -21,11 +21,11 @@ All HTTP endpoints bind strictly to `127.0.0.1:<port>` (default `18765`).
   ```
 
 ### `GET /api/status` and `POST /api/refresh`
-- `GET /api/status` returns current status from local read-only logs & cached official snapshots (never auto-spawns CLI processes).
+- `GET /api/status` returns current status from local read-only logs & cached official snapshots, may schedule non-blocking background official syncs when stale/expired (Windows only, rate-limited), and persists Antigravity pool checkpoints to `data/quota-history.json` when new snapshots arrive.
 - `POST /api/refresh` forces a fresh scan of Codex, Antigravity (including live `agy` official quota sync), and DeepSeek.
 
 ### `POST /api/antigravity/sync-official`
-- Triggers an immediate `agy` `statusLine` official quota sync (with `--log-file` isolated to ignored temp dir and Win32 Job Object cleanup) and returns full `/api/status` JSON.
+- Triggers an immediate `agy` `statusLine` official quota sync via `lib/capture-agy.ps1` + source-hash-cached `lib/conpty-capture.cs` DLL (with `--log-file` isolated to ignored temp dir and Win32 Job Object cleanup) and returns full `/api/status` JSON.
 
 ### Status Payload Schema (Synthetic Example)
 ```json
@@ -157,7 +157,15 @@ All HTTP endpoints bind strictly to `127.0.0.1:<port>` (default `18765`).
 - **Official Antigravity `agy` statusLine normalization**:
   - If `reset_time` parses to `<= 86400000` (epoch 0), treat `resetsAt = null` and `isExpired = true`.
   - Dynamically re-evaluate `isExpired = resetsAt !== null && now >= resetsAt` on every read.
-  - Non-expired official buckets take priority for `fiveHour` and `weekly` (`quotaSource = "official"`, `resetSource = "official"`); expired or missing buckets mark `officialStale = true` and fall back cleanly to `calibrated` / `natural_week` / `estimated` + `cap` / `tokens`.
+  - Non-expired official buckets take priority for `fiveHour` and `weekly` (`quotaSource = "official"`, `resetSource = "official"`, filtered to the Gemini pool while `last1h` spans all models); expired or missing buckets mark `officialStale = true` and fall back cleanly to `calibrated` / `natural_week` / `estimated` + `cap` / `tokens`.
+- **Hourly Archive Precision Note**: Cross-device `hourly_buckets` timestamps represent local-machine wall-clock hours quantized to hour starts; pool capacity calibration trims cycles around previous reset boundaries and anchors token/cost summation to `officialSnapshotAt`.
+- **Additive `pacing` object** on `codex.primary`, `codex.secondary`, `antigravity.fiveHour`, `antigravity.weekly`, `antigravity.thirdParty.fiveHour`, and `antigravity.thirdParty.weekly`:
+  - `status`: `'idle' | 'safe' | 'warn' | 'danger' | 'exhausted'`
+  - `burnRatePctPerHour`: `number | null` (rounded display rate; ETA uses unrounded rate)
+  - `etaMs`: Unix epoch **milliseconds** (`number | null`; `null` when idle or `burnRatePctPerHour` is unavailable)
+  - `willExhaustBeforeReset`: `boolean`, `cycleStartMs`: `number | null`
+  - Pool capacity fields (`estimatedCapUsd`, `estimatedRemainingUsd`, `estimatedCapTokens`, `estimatedRemainingTokens`, `confidence`, `observedRequests`, `observedCostUsd`, `hasRemoteGap`).
+- **`thirdParty.fiveHour` / `thirdParty.weekly` usage fields**: when `resetsAt === null` or no cycle boundary exists, `netTokens` and `estimatedCostUsd` are `null`.
 - **DeepSeek Key Lookup Priority**:
   1. `config.deepseekApiKey` (`keySource: "config"`)
   2. `process.env.DEEPSEEK_API_KEY` (`keySource: "env"`)

@@ -50,6 +50,52 @@ function Format-CountdownText($msObj) {
     return ("{0}m {1:00}s" -f $m, $s)
 }
 
+function Format-EtaDuration($msObj) {
+    if (-not (Test-ValidTimestamp $msObj)) { return '' }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $sec = [math]::Max(0, [long][math]::Floor(([double]$msObj - $nowMs) / 1000.0))
+    if ($sec -lt 60) { return '不足1m' }
+    $d = [math]::Floor($sec / 86400)
+    $h = [math]::Floor(($sec % 86400) / 3600)
+    $m = [math]::Floor(($sec % 3600) / 60)
+    if ($d -gt 0) { return "${d}天${h}h" }
+    if ($h -gt 0) { return "${h}h ${m}m" }
+    return "${m}m"
+}
+
+function Set-PaceBlock($tb, $pacing, [bool]$showPoolCap) {
+    if (-not $tb) { return }
+    if (-not $pacing -or -not $pacing.status -or $pacing.status -eq 'idle') {
+        $tb.Text = ''
+        $tb.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $parts = @()
+    $colorHex = '#647084'
+    if ($pacing.status -eq 'exhausted') {
+        $parts += '本周期已耗尽'
+        $colorHex = '#FB7185'
+    } elseif ($pacing.willExhaustBeforeReset -and (Test-ValidTimestamp $pacing.etaMs)) {
+        $parts += ('预计 ' + (Format-EtaDuration $pacing.etaMs) + ' 耗尽')
+        $colorHex = if ($pacing.status -eq 'danger') { '#FB7185' } else { '#FBBF24' }
+    } elseif ($null -ne $pacing.burnRatePctPerHour) {
+        $parts += ('{0:0.0}%/h · 可撑到重置' -f [double]$pacing.burnRatePctPerHour)
+    }
+    if ($showPoolCap -and $null -ne $pacing.estimatedCapUsd) {
+        $cap = [double]$pacing.estimatedCapUsd
+        $fmt = if ($cap -ge 100) { '{0:0}' } else { '{0:0.0}' }
+        $parts += ('≈$' + ($fmt -f $cap) + '池')
+    }
+    if ($parts.Count -eq 0) {
+        $tb.Text = ''
+        $tb.Visibility = [System.Windows.Visibility]::Collapsed
+        return
+    }
+    $tb.Text = ($parts -join ' · ')
+    $tb.Foreground = Convert-HexBrush $colorHex
+    $tb.Visibility = [System.Windows.Visibility]::Visible
+}
+
 function Format-PastAge($msObj) {
     if (-not (Test-ValidTimestamp $msObj)) { return '' }
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -294,6 +340,7 @@ function New-FlyoutWindow {
                     <Border x:Name="Cx5hBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#34D399"/>
                   </Border>
                   <TextBlock x:Name="Cx5hReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="Cx5hPace" Text="" FontSize="10" Foreground="#647084" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                 </StackPanel>
               </Border>
               <Border Grid.Column="2" Style="{StaticResource TileBorder}">
@@ -310,6 +357,7 @@ function New-FlyoutWindow {
                     <Border x:Name="CxWkBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#34D399"/>
                   </Border>
                   <TextBlock x:Name="CxWkReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="CxWkPace" Text="" FontSize="10" Foreground="#647084" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                 </StackPanel>
               </Border>
             </Grid>
@@ -378,6 +426,7 @@ function New-FlyoutWindow {
                     <Border x:Name="Ag5hBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#38BDF8"/>
                   </Border>
                   <TextBlock x:Name="Ag5hReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="Ag5hPace" Text="" FontSize="10" Foreground="#647084" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                 </StackPanel>
               </Border>
               <Border Grid.Column="2" Style="{StaticResource TileBorder}">
@@ -394,6 +443,7 @@ function New-FlyoutWindow {
                     <Border x:Name="AgWkBar" HorizontalAlignment="Left" Height="4.5" CornerRadius="2.25" Width="0" Background="#38BDF8"/>
                   </Border>
                   <TextBlock x:Name="AgWkReset" Text="重置 --" FontSize="10.5" Foreground="#7C8598" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock x:Name="AgWkPace" Text="" FontSize="10" Foreground="#647084" Margin="0,2,0,0" TextTrimming="CharacterEllipsis" Visibility="Collapsed"/>
                 </StackPanel>
               </Border>
             </Grid>
@@ -825,7 +875,9 @@ function Update-WpfOffline($flyout, $pill) {
     if (-not $flyout) { return }
     $flyout.FindName('GlobalDot').Fill = Convert-HexBrush '#EF4444'
     $flyout.FindName('UpdatedText').Text = '服务离线'
+    $flyout.FindName('CxSourceTag').Visibility = [System.Windows.Visibility]::Visible
     $flyout.FindName('CxSourceText').Text = '离线'
+    $flyout.FindName('AgSourceTag').Visibility = [System.Windows.Visibility]::Visible
     $flyout.FindName('AgSourceText').Text = '离线'
     $flyout.FindName('DsStatusText').Text = '离线'
     if ($pill) {
@@ -880,16 +932,15 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $cxTag = $flyout.FindName('CxSourceTag')
         $cxTagText = $flyout.FindName('CxSourceText')
         if ($cxLive) {
-            $cxTagText.Text = '官方实时'
-            $cxTagText.Foreground = Convert-HexBrush '#34D399'
-            $cxTag.Background = Convert-HexBrush '#102921'
-            $cxTag.BorderBrush = Convert-HexBrush '#1A493A'
+            $cxTag.Visibility = [System.Windows.Visibility]::Collapsed
         } elseif ($cxAnyExpired) {
+            $cxTag.Visibility = [System.Windows.Visibility]::Visible
             $cxTagText.Text = '本地日志'
             $cxTagText.Foreground = Convert-HexBrush '#FBBF24'
             $cxTag.Background = Convert-HexBrush '#2B2110'
             $cxTag.BorderBrush = Convert-HexBrush '#594119'
         } else {
+            $cxTag.Visibility = [System.Windows.Visibility]::Visible
             $cxTagText.Text = '本地日志'
             $cxTagText.Foreground = Convert-HexBrush '#94A3B8'
             $cxTag.Background = Convert-HexBrush '#1A1E29'
@@ -901,8 +952,8 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $cxMins = @()
         $windows = @(
-            @{ Key = '5h'; Obj = $cx.primary;   Val = 'Cx5hVal'; Unit = 'Cx5hUnit'; Bar = 'Cx5hBar'; Reset = 'Cx5hReset'; Cd = 'Cx5hCd' }
-            @{ Key = 'wk'; Obj = $cx.secondary; Val = 'CxWkVal'; Unit = 'CxWkUnit'; Bar = 'CxWkBar'; Reset = 'CxWkReset'; Cd = 'CxWkCd' }
+            @{ Key = '5h'; Obj = $cx.primary;   Val = 'Cx5hVal'; Unit = 'Cx5hUnit'; Bar = 'Cx5hBar'; Reset = 'Cx5hReset'; Cd = 'Cx5hCd'; Pace = 'Cx5hPace' }
+            @{ Key = 'wk'; Obj = $cx.secondary; Val = 'CxWkVal'; Unit = 'CxWkUnit'; Bar = 'CxWkBar'; Reset = 'CxWkReset'; Cd = 'CxWkCd'; Pace = 'CxWkPace' }
         )
         foreach ($w in $windows) {
             $obj = $w.Obj
@@ -912,6 +963,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
                 Set-ProgressBarWidth ($flyout.FindName($w.Bar)) 0 '#64748B' '#64748B'
                 $flyout.FindName($w.Reset).Text = '无数据'
                 $flyout.FindName($w.Cd).Text = ''
+                Set-PaceBlock ($flyout.FindName($w.Pace)) $null $false
                 continue
             }
             $hasReset = Test-ValidTimestamp $obj.resetsAt
@@ -925,6 +977,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             Set-ProgressBarWidth ($flyout.FindName($w.Bar)) $rem $pair[0] $pair[1]
             $flyout.FindName($w.Reset).Text = if ($expired) { '已重置 · 待同步' } elseif ($hasReset) { '重置 ' + (Format-ResetStamp $obj.resetsAt) } else { '重置未知' }
             $flyout.FindName($w.Cd).Text = if ($expired -or -not $hasReset) { '' } else { Format-CountdownText $obj.resetsAt }
+            Set-PaceBlock ($flyout.FindName($w.Pace)) $(if ($expired) { $null } else { $obj.pacing }) $false
         }
         if ($cxMins.Count -gt 0) {
             $cxMinBar = ($cxMins | Measure-Object -Minimum).Minimum
@@ -934,7 +987,9 @@ function Update-WpfViews($flyout, $pill, $Status) {
         }
     } else {
         $cxDotColor = if ($cx -and $cx.status -eq 'error') { '#EF4444' } else { '#64748B' }
+        $flyout.FindName('CxSourceTag').Visibility = [System.Windows.Visibility]::Visible
         $flyout.FindName('CxSourceText').Text = if ($cx -and $cx.status -eq 'error') { '读取失败' } else { '无日志' }
+        $flyout.FindName('CxPlanText').Text = 'PLUS'
         $flyout.FindName('CxAge').Text = ''
         $flyout.FindName('Cx5hVal').Text = '--'; $flyout.FindName('Cx5hUnit').Text = ''
         $flyout.FindName('CxWkVal').Text = '--'; $flyout.FindName('CxWkUnit').Text = ''
@@ -942,6 +997,8 @@ function Update-WpfViews($flyout, $pill, $Status) {
         Set-ProgressBarWidth ($flyout.FindName('CxWkBar')) 0 '#64748B' '#64748B'
         $flyout.FindName('Cx5hReset').Text = '无数据'; $flyout.FindName('Cx5hCd').Text = ''
         $flyout.FindName('CxWkReset').Text = '无数据'; $flyout.FindName('CxWkCd').Text = ''
+        Set-PaceBlock ($flyout.FindName('Cx5hPace')) $null $false
+        Set-PaceBlock ($flyout.FindName('CxWkPace')) $null $false
     }
     $pill.FindName('PillCxDot').Fill = Convert-HexBrush $cxDotColor
     Set-PillMetric ($pill.FindName('PillCx5hVal')) $(if ($null -ne $cx5Rem) { '{0:0}%' -f $cx5Rem } else { '--' }) $cx5Rem $warnPct
@@ -959,16 +1016,21 @@ function Update-WpfViews($flyout, $pill, $Status) {
         $fh = $ag.fiveHour
         $wk = $ag.weekly
         $isOfficial = ($fh.quotaSource -eq 'official' -or $wk.quotaSource -eq 'official')
+        $agTag = $flyout.FindName('AgSourceTag')
         if ($isOfficial) {
-            $flyout.FindName('AgSourceText').Text = '官方精确'
-        } elseif ($ag.officialStale) {
-            $flyout.FindName('AgSourceText').Text = '官方待刷新'
-        } elseif ($fh.quotaSource -eq 'cap') {
-            $flyout.FindName('AgSourceText').Text = '参考上限'
+            $agTag.Visibility = [System.Windows.Visibility]::Collapsed
         } else {
-            $flyout.FindName('AgSourceText').Text = '本地还原'
+            $agTag.Visibility = [System.Windows.Visibility]::Visible
+            if ($ag.officialStale) {
+                $flyout.FindName('AgSourceText').Text = '官方待刷新'
+            } elseif ($fh.quotaSource -eq 'cap') {
+                $flyout.FindName('AgSourceText').Text = '参考上限'
+            } else {
+                $flyout.FindName('AgSourceText').Text = '本地还原'
+            }
         }
-        $flyout.FindName('AgPlanText').Text = if ($ag.planTier) { ($ag.planTier -replace '^Google\s+', '') } else { "$($ag.machines.Count)台设备" }
+        $agTier = if ($ag.planTier) { ($ag.planTier -replace '^Google\s+(?:AI\s+)?', '').Trim().ToUpper() } else { '' }
+        $flyout.FindName('AgPlanText').Text = if ($agTier) { $agTier } else { 'PRO' }
         $flyout.FindName('AgAge').Text = if (Test-ValidTimestamp $ag.officialSnapshotAt) { Format-PastAge $ag.officialSnapshotAt } else { '' }
 
         $agMins = @()
@@ -982,6 +1044,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) $ag5Rem $pair5[0] $pair5[1]
             $flyout.FindName('Ag5hReset').Text = if (Test-ValidTimestamp $fh.resetsAt) { '重置 ' + (Format-ResetStamp $fh.resetsAt) } else { '满额待机' }
             $flyout.FindName('Ag5hCd').Text = if (Test-ValidTimestamp $fh.resetsAt) { Format-CountdownText $fh.resetsAt } else { '' }
+            Set-PaceBlock ($flyout.FindName('Ag5hPace')) $fh.pacing $true
         } else {
             $ag5Text = Format-CompactTokens ([double]$fh.netTokens)
             $flyout.FindName('Ag5hVal').Text = $ag5Text
@@ -991,6 +1054,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) $elapsed '#38BDF8' '#818CF8'
             $flyout.FindName('Ag5hReset').Text = if ($fh.isActive -and (Test-ValidTimestamp $fh.resetsAt)) { '推算 ' + (Format-ResetStamp $fh.resetsAt) } else { '已重置' }
             $flyout.FindName('Ag5hCd').Text = if ($fh.isActive -and (Test-ValidTimestamp $fh.resetsAt)) { Format-CountdownText $fh.resetsAt } else { '' }
+            Set-PaceBlock ($flyout.FindName('Ag5hPace')) $null $false
         }
 
         if ($null -ne $wk.remainingPercent) {
@@ -1003,6 +1067,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
             Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) $agWkRem $pairW[0] $pairW[1]
             $flyout.FindName('AgWkReset').Text = if (Test-ValidTimestamp $wk.resetsAt) { '重置 ' + (Format-ResetStamp $wk.resetsAt) } else { '自然周' }
             $flyout.FindName('AgWkCd').Text = if (Test-ValidTimestamp $wk.resetsAt) { Format-CountdownText $wk.resetsAt } else { '' }
+            Set-PaceBlock ($flyout.FindName('AgWkPace')) $wk.pacing $true
         } else {
             $agWkText = Format-CompactTokens ([double]$wk.netTokens)
             $flyout.FindName('AgWkVal').Text = $agWkText
@@ -1012,17 +1077,27 @@ function Update-WpfViews($flyout, $pill, $Status) {
             Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) $elapsedW '#38BDF8' '#818CF8'
             $flyout.FindName('AgWkReset').Text = '周一 ' + (Format-ResetStamp $wk.resetsAt)
             $flyout.FindName('AgWkCd').Text = Format-CountdownText $wk.resetsAt
+            Set-PaceBlock ($flyout.FindName('AgWkPace')) $null $false
         }
 
         $footParts = @()
+        $footTipParts = @()
+        if ($ag.thirdParty -and $ag.thirdParty.fiveHour -and $null -ne $ag.thirdParty.fiveHour.remainingPercent -and -not $ag.thirdParty.fiveHour.isExpired) {
+            $footParts += ('3P 5h {0:0}%' -f [double]$ag.thirdParty.fiveHour.remainingPercent)
+        }
         if ($ag.thirdParty -and $ag.thirdParty.weekly -and $null -ne $ag.thirdParty.weekly.remainingPercent -and -not $ag.thirdParty.weekly.isExpired) {
             $tp = $ag.thirdParty.weekly
-            $tpReset = if (Test-ValidTimestamp $tp.resetsAt) { " ($(Format-ResetStamp $tp.resetsAt))" } else { '' }
-            $footParts += ('3P周余 {0:0}%{1}' -f [double]$tp.remainingPercent, $tpReset)
+            $footParts += ('3P周 {0:0}%' -f [double]$tp.remainingPercent)
+            if (Test-ValidTimestamp $tp.resetsAt) { $footTipParts += ('3P周重置: ' + (Format-ResetStamp $tp.resetsAt)) }
         }
-        $footParts += ("$($ag.machines.Count)设备 5h:" + (Format-CompactTokens ([double]$fh.netTokens)) + " / 周:" + (Format-CompactTokens ([double]$wk.netTokens)))
+        if ($ag.last1h -and [double]$ag.last1h.netTokens -gt 0) {
+            $footParts += ('近1h ' + (Format-CompactTokens ([double]$ag.last1h.netTokens)))
+        }
+        $footParts += ("$($ag.machines.Count)设备 5h:" + (Format-CompactTokens ([double]$fh.netTokens)) + "/周:" + (Format-CompactTokens ([double]$wk.netTokens)))
         if ($ag.archiveError) { $footParts += '跨设备暂不可读' }
-        $flyout.FindName('AgFootLine').Text = ($footParts -join '  ·  ')
+        $footEl = $flyout.FindName('AgFootLine')
+        $footEl.Text = ($footParts -join ' · ')
+        $footEl.ToolTip = if ($footTipParts.Count -gt 0) { ($footTipParts -join ' · ') + "`n" + $footEl.Text } else { $footEl.Text }
 
         if ($agMins.Count -gt 0) {
             $agMinBar = ($agMins | Measure-Object -Minimum).Minimum
@@ -1030,11 +1105,15 @@ function Update-WpfViews($flyout, $pill, $Status) {
         }
     } else {
         $agDotColor = if ($ag -and $ag.status -eq 'error') { '#EF4444' } else { '#64748B' }
+        $flyout.FindName('AgSourceTag').Visibility = [System.Windows.Visibility]::Visible
         $flyout.FindName('AgSourceText').Text = if ($ag -and $ag.status -eq 'error') { '读取失败' } else { '无数据' }
+        $flyout.FindName('AgPlanText').Text = 'PRO'
         $flyout.FindName('Ag5hVal').Text = '--'; $flyout.FindName('Ag5hUnit').Text = ''
         $flyout.FindName('AgWkVal').Text = '--'; $flyout.FindName('AgWkUnit').Text = ''
         Set-ProgressBarWidth ($flyout.FindName('Ag5hBar')) 0 '#64748B' '#64748B'
         Set-ProgressBarWidth ($flyout.FindName('AgWkBar')) 0 '#64748B' '#64748B'
+        Set-PaceBlock ($flyout.FindName('Ag5hPace')) $null $false
+        Set-PaceBlock ($flyout.FindName('AgWkPace')) $null $false
         $flyout.FindName('AgFootLine').Text = if ($ag.error) { $ag.error } else { '暂无记录' }
     }
     $pill.FindName('PillAgDot').Fill = Convert-HexBrush $agDotColor
@@ -1100,20 +1179,22 @@ function Update-WpfViews($flyout, $pill, $Status) {
 function Update-WpfCountdowns($flyout, $Status) {
     if (-not $flyout -or -not $flyout.IsVisible -or -not $Status) { return }
     $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $refreshWin = {
+        param([string]$cdName, [string]$paceName, $win, [bool]$showCap)
+        if (-not $win) { return }
+        $hasReset = Test-ValidTimestamp $win.resetsAt
+        $expired = $hasReset -and ($nowMs -ge [double]$win.resetsAt)
+        if ($hasReset) {
+            $flyout.FindName($cdName).Text = if ($expired) { '' } else { Format-CountdownText $win.resetsAt }
+        }
+        Set-PaceBlock ($flyout.FindName($paceName)) $(if ($expired) { $null } else { $win.pacing }) $showCap
+    }
     if ($Status.codex -and $Status.codex.status -eq 'ok') {
-        $p = $Status.codex.primary
-        $s = $Status.codex.secondary
-        if ($p -and (Test-ValidTimestamp $p.resetsAt)) {
-            $flyout.FindName('Cx5hCd').Text = if ($nowMs -ge [double]$p.resetsAt) { '' } else { Format-CountdownText $p.resetsAt }
-        }
-        if ($s -and (Test-ValidTimestamp $s.resetsAt)) {
-            $flyout.FindName('CxWkCd').Text = if ($nowMs -ge [double]$s.resetsAt) { '' } else { Format-CountdownText $s.resetsAt }
-        }
+        . $refreshWin 'Cx5hCd' 'Cx5hPace' $Status.codex.primary $false
+        . $refreshWin 'CxWkCd' 'CxWkPace' $Status.codex.secondary $false
     }
     if ($Status.antigravity -and $Status.antigravity.status -eq 'ok') {
-        $fh = $Status.antigravity.fiveHour
-        $wk = $Status.antigravity.weekly
-        if ($fh -and (Test-ValidTimestamp $fh.resetsAt)) { $flyout.FindName('Ag5hCd').Text = Format-CountdownText $fh.resetsAt }
-        if ($wk -and (Test-ValidTimestamp $wk.resetsAt)) { $flyout.FindName('AgWkCd').Text = Format-CountdownText $wk.resetsAt }
+        . $refreshWin 'Ag5hCd' 'Ag5hPace' $Status.antigravity.fiveHour $true
+        . $refreshWin 'AgWkCd' 'AgWkPace' $Status.antigravity.weekly $true
     }
 }

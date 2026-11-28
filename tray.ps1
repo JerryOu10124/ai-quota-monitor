@@ -204,11 +204,16 @@ function Set-TrayState([string]$Color, [string]$Tip) {
     $script:NotifyIcon.Text = $Tip
 }
 
-function Show-TrayNotice([string]$Source, [string]$Message) {
+function Show-TrayNotice([string]$Source, [string]$Message, [int]$Severity = 1) {
     $now = [DateTime]::UtcNow
-    if ($script:LastNotice.ContainsKey($Source) -and ($now - $script:LastNotice[$Source]).TotalMinutes -lt 30) { return }
+    if ($script:LastNotice.ContainsKey($Source)) {
+        $prev = $script:LastNotice[$Source]
+        $prevAt = if ($prev -is [hashtable]) { $prev.At } else { $prev }
+        $prevSev = if ($prev -is [hashtable]) { [int]$prev.Severity } else { 1 }
+        if (($now - $prevAt).TotalMinutes -lt 30 -and $Severity -le $prevSev) { return }
+    }
     $script:NotifyIcon.ShowBalloonTip(5000, 'AI Quota Monitor', $Message, [System.Windows.Forms.ToolTipIcon]::Warning)
-    $script:LastNotice[$Source] = $now
+    $script:LastNotice[$Source] = @{ At = $now; Severity = $Severity }
 }
 
 function Update-TraySummary($Status) {
@@ -219,31 +224,62 @@ function Update-TraySummary($Status) {
     $color = 'green'
     $warn = if ($null -ne $Status.config.codexWarnRemainingPct) { [double]$Status.config.codexWarnRemainingPct } else { 20.0 }
     $lowDs = if ($null -ne $Status.config.deepseekLowBalance) { [double]$Status.config.deepseekLowBalance } else { 10.0 }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $lines = @()
     $notices = @{}
+
+    $setNotice = {
+        param([string]$key, [int]$sev, [double]$etaMs, [string]$msg)
+        if ($notices.ContainsKey($key)) {
+            $cur = $notices[$key]
+            if ($sev -lt $cur.Severity) { return }
+            if ($sev -eq $cur.Severity -and $etaMs -ge $cur.EtaMs) { return }
+        }
+        $notices[$key] = @{ Severity = $sev; EtaMs = $etaMs; Message = $msg }
+    }
+
+    $evalPacing = {
+        param([string]$noticeKey, [string]$label, $win, [double]$hoursThreshold)
+        if (-not $win -or -not $win.pacing) { return }
+        $p = $win.pacing
+        if (-not $p.willExhaustBeforeReset -or -not (Test-ValidTimestamp $p.etaMs)) { return }
+        $etaMs = [double]$p.etaMs
+        $etaMins = ($etaMs - $nowMs) / 60000.0
+        if ($etaMins -le 15.0) {
+            $color = 'red'
+            $etaStr = if ($etaMins -lt 1) { '不足1分钟' } else { ("{0:0}分钟" -f [math]::Round($etaMins)) }
+            . $setNotice $noticeKey 2 $etaMs ("$label 按当前消耗速度预计 $etaStr 后耗尽")
+        } elseif ($etaMins -le ($hoursThreshold * 60.0)) {
+            if ($color -eq 'green') { $color = 'amber' }
+            $etaStr = if ($etaMins -lt 60) { ("{0:0}分钟" -f [math]::Round($etaMins)) } else { ("{0:0.0}小时" -f ($etaMins / 60.0)) }
+            . $setNotice $noticeKey 1 $etaMs ("$label 按当前消耗速度预计 $etaStr 后耗尽")
+        }
+    }
 
     # Line 1: Codex (handle primary & secondary independently)
     $cx = $Status.codex
     if ($cx -and $cx.status -eq 'ok') {
-        $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
         $cxParts = @()
-        $cxMins = @()
-        foreach ($item in @(@{ k = '5h'; w = $cx.primary }, @{ k = 'W'; w = $cx.secondary })) {
+        foreach ($item in @(@{ k = '5h'; w = $cx.primary; thr = 1.0 }, @{ k = 'W'; w = $cx.secondary; thr = 12.0 })) {
             $w = $item.w
             if ($null -eq $w -or $null -eq $w.remainingPercent) { continue }
             $hasReset = Test-ValidTimestamp $w.resetsAt
             $expired = $hasReset -and ($nowMs -ge [double]$w.resetsAt)
             $rem = if ($expired) { 100 } else { [math]::Round([double]$w.remainingPercent) }
             $cxParts += ("{0}:{1}%" -f $item.k, $rem)
-            if (-not $expired) { $cxMins += $rem }
+            if (-not $expired) {
+                if ($rem -le 10) {
+                    $color = 'red'
+                    . $setNotice 'codex' 2 0 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+                } elseif ($rem -le $warn) {
+                    if ($color -eq 'green') { $color = 'amber' }
+                    . $setNotice 'codex' 1 9e18 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+                }
+                . $evalPacing 'codex' ("ChatGPT $($item.k)") $w $item.thr
+            }
         }
         if ($cxParts.Count -gt 0) {
             $lines += ('GPT ' + ($cxParts -join ' '))
-            if ($cxMins.Count -gt 0) {
-                $minCx = ($cxMins | Measure-Object -Minimum).Minimum
-                if ($minCx -le $warn) { $notices['codex'] = "ChatGPT 剩余额度较低 (${minCx}%)" }
-                if ($minCx -le 10) { $color = 'red' } elseif ($minCx -le $warn -and $color -eq 'green') { $color = 'amber' }
-            }
         } else {
             $lines += 'GPT 无数据'
         }
@@ -251,23 +287,32 @@ function Update-TraySummary($Status) {
         $lines += 'GPT 无记录'
     }
 
-    # Line 2: Antigravity
+    # Line 2: Antigravity (evaluate each window independently regardless of global/3P staleness)
     $ag = $Status.antigravity
     if ($ag -and $ag.status -eq 'ok') {
-        $fh = $ag.fiveHour
-        $wk = $ag.weekly
-        if ($null -ne $fh.remainingPercent -and $null -ne $wk.remainingPercent) {
-            $a5 = [math]::Round([double]$fh.remainingPercent)
-            $aw = [math]::Round([double]$wk.remainingPercent)
-            $lines += ("AGY 5h:{0}% W:{1}%" -f $a5, $aw)
-            $minAg = [math]::Min($a5, $aw)
-            if (-not $ag.officialStale -and $minAg -le $warn) { $notices['antigravity'] = "Antigravity 剩余额度较低 (${minAg}%)" }
-            if ($minAg -le 10) { $color = 'red' } elseif ($minAg -le $warn -and $color -eq 'green') { $color = 'amber' }
-        } else {
-            $t5 = Format-CompactTokens ([double]$fh.netTokens)
-            $tw = Format-CompactTokens ([double]$wk.netTokens)
-            $lines += ("AGY 5h:{0} W:{1}" -f $t5, $tw)
+        $agParts = @()
+        foreach ($item in @(@{ k = '5h'; lbl = 'Antigravity 5h'; w = $ag.fiveHour; thr = 1.0 }, @{ k = 'W'; lbl = 'Antigravity 周'; w = $ag.weekly; thr = 12.0 })) {
+            $w = $item.w
+            if (-not $w) { continue }
+            if ($null -ne $w.remainingPercent) {
+                $rem = [math]::Round([double]$w.remainingPercent)
+                $agParts += ("{0}:{1}%" -f $item.k, $rem)
+                $winUsable = ($w.quotaSource -eq 'official' -or $w.quotaSource -eq 'cap') -and -not $w.isExpired -and (-not (Test-ValidTimestamp $w.resetsAt) -or $nowMs -lt [double]$w.resetsAt)
+                if ($winUsable) {
+                    if ($rem -le 10) {
+                        $color = 'red'
+                        . $setNotice 'antigravity' 2 0 "$($item.lbl) 剩余额度较低 (${rem}%)"
+                    } elseif ($rem -le $warn) {
+                        if ($color -eq 'green') { $color = 'amber' }
+                        . $setNotice 'antigravity' 1 9e18 "$($item.lbl) 剩余额度较低 (${rem}%)"
+                    }
+                    . $evalPacing 'antigravity' $item.lbl $w $item.thr
+                }
+            } else {
+                $agParts += ("{0}:{1}" -f $item.k, (Format-CompactTokens ([double]$w.netTokens)))
+            }
         }
+        $lines += if ($agParts.Count -gt 0) { 'AGY ' + ($agParts -join ' ') } else { 'AGY 无数据' }
     } else {
         $lines += 'AGY 无记录'
     }
@@ -281,7 +326,7 @@ function Update-TraySummary($Status) {
         $tot = [double]$b.totalBalance
         $lines += ("DS {0}{1:0.00}" -f $sym, $tot)
         if (-not $ds.isAvailable -or $tot -le $lowDs) {
-            $notices['deepseek'] = ("DeepSeek 余额较低: {0}{1:0.00}" -f $sym, $tot)
+            . $setNotice 'deepseek' 2 0 ("DeepSeek 余额较低: {0}{1:0.00}" -f $sym, $tot)
             $color = 'red'
         }
     } elseif ($ds -and $ds.status -eq 'unconfigured') {
@@ -292,7 +337,7 @@ function Update-TraySummary($Status) {
     }
 
     Set-TrayState $color ($lines -join "`n")
-    foreach ($n in $notices.GetEnumerator()) { Show-TrayNotice $n.Key $n.Value }
+    foreach ($n in $notices.GetEnumerator()) { Show-TrayNotice $n.Key $n.Value.Message $n.Value.Severity }
 }
 
 $script:HttpClient = New-Object System.Net.Http.HttpClient

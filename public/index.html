@@ -103,6 +103,9 @@
     .bar-track { height: 5px; background: var(--track); border-radius: 999px; overflow: hidden; }
     .bar-fill { height: 100%; border-radius: 999px; transition: width 0.3s ease; }
     .tile-reset { font-size: 11px; color: var(--dim); }
+    .tile-pace { font-size: 10.5px; color: var(--dim); line-height: 1.3; }
+    .tile-pace.pace-warn { color: #fbbf24; }
+    .tile-pace.pace-danger { color: #fb7185; }
 
     .foot-bar {
       background: var(--tile); border: 1px solid var(--border); border-radius: 8px;
@@ -277,30 +280,63 @@
         if (rem <= w) return "linear-gradient(90deg, #fbbf24, #f59e0b)";
         return "linear-gradient(90deg, #34d399, #10b981)";
       }
-      function renderTile(label, valHtml, pct, grad, resetText, resetsAt) {
+      function fmtEta(ms) {
+        if (!isValidTs(ms)) return "";
+        var s = Math.max(0, Math.floor((ms - Date.now()) / 1000));
+        if (s < 60) return "不足1m";
+        var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
+        if (d > 0) return d + "天" + h + "h";
+        if (h > 0) return h + "h " + m + "m";
+        return m + "m";
+      }
+      function fmtPaceHtml(p, showCap, resetsAt) {
+        if (!p || !p.status || p.status === "idle") return "";
+        if (isValidTs(resetsAt) && Date.now() >= resetsAt) return "";
+        var parts = [];
+        var cls = "";
+        var capSuffix = (showCap && p.estimatedCapUsd != null && Number.isFinite(p.estimatedCapUsd))
+          ? ("≈$" + Number(p.estimatedCapUsd).toFixed(Number(p.estimatedCapUsd) >= 100 ? 0 : 1) + "池")
+          : "";
+        if (p.status === "exhausted") {
+          parts.push("本周期已耗尽");
+          cls = " pace-danger";
+        } else if (p.willExhaustBeforeReset && isValidTs(p.etaMs)) {
+          parts.push("预计 " + fmtEta(p.etaMs) + " 耗尽");
+          cls = p.status === "danger" ? " pace-danger" : " pace-warn";
+        } else if (p.burnRatePctPerHour != null) {
+          parts.push(Number(p.burnRatePctPerHour).toFixed(1) + "%/h · 可撑到重置");
+        }
+        if (capSuffix) parts.push(capSuffix);
+        if (!parts.length) return "";
+        var attrs = (isValidTs(resetsAt) ? ' data-pace-reset="' + resetsAt + '"' : "") +
+          (p.willExhaustBeforeReset && p.status !== "exhausted" && isValidTs(p.etaMs) ? ' data-eta="' + p.etaMs + '" data-cap="' + esc(capSuffix) + '"' : "");
+        return '<div class="tile-pace tabular' + cls + '"' + attrs + '>' + esc(parts.join(" · ")) + "</div>";
+      }
+      function renderTile(label, valHtml, pct, grad, resetText, resetsAt, paceHtml) {
         return '<div class="tile">' +
           '<div class="tile-top"><span>' + label + '</span><span class="tile-cd tabular" data-cd="' + (isValidTs(resetsAt) ? resetsAt : "") + '">' + fmtCd(resetsAt) + '</span></div>' +
           '<div class="tile-val tabular">' + valHtml + '</div>' +
           '<div class="bar-track"><div class="bar-fill" style="width:' + Math.max(0, Math.min(100, pct)) + '%;background:' + grad + '"></div></div>' +
           '<div class="tile-reset tabular">' + esc(resetText) + '</div>' +
+          (paceHtml || "") +
         '</div>';
       }
       function renderCodexTile(label, w, now, warn) {
         if (!w || w.remainingPercent == null) {
-          return renderTile(label, "--", 0, "#334155", "无数据", null);
+          return renderTile(label, "--", 0, "#334155", "无数据", null, "");
         }
         var hasReset = isValidTs(w.resetsAt);
         var expired = hasReset && now >= w.resetsAt;
         var rem = expired ? 100 : w.remainingPercent;
         var resetText = expired ? "已重置 · 待同步" : (hasReset ? "重置 " + fmtReset(w.resetsAt) : "重置未知");
-        return renderTile(label, Math.round(rem) + "%<small>剩余</small>", rem, barGradient(rem, warn), resetText, expired ? null : w.resetsAt);
+        return renderTile(label, Math.round(rem) + "%<small>剩余</small>", rem, barGradient(rem, warn), resetText, expired ? null : w.resetsAt, expired ? "" : fmtPaceHtml(w.pacing, false, w.resetsAt));
       }
 
       function markOffline(msg) {
         $("gDot").style.background = "#ef4444";
         $("updText").textContent = "服务离线 (" + msg + ")";
-        $("cxSrc").className = "tag danger"; $("cxSrc").textContent = "离线";
-        $("agSrc").className = "tag danger"; $("agSrc").textContent = "离线";
+        $("cxSrc").style.display = ""; $("cxSrc").className = "tag danger"; $("cxSrc").textContent = "离线";
+        $("agSrc").style.display = ""; $("agSrc").className = "tag danger"; $("agSrc").textContent = "离线";
         $("dsTag").className = "tag danger"; $("dsTag").textContent = "离线";
       }
 
@@ -316,15 +352,22 @@
         if (cx.status === "ok") {
           var cxLive = cx.source === "live";
           var cxAnyExpired = Boolean((cx.primary && cx.primary.isExpired) || (cx.secondary && cx.secondary.isExpired));
-          $("cxSrc").className = cxLive ? "tag ok" : (cxAnyExpired ? "tag warn" : "tag");
-          $("cxSrc").textContent = cxLive ? "官方实时" : "本地日志";
+          if (cxLive) {
+            $("cxSrc").style.display = "none";
+          } else {
+            $("cxSrc").style.display = "";
+            $("cxSrc").className = cxAnyExpired ? "tag warn" : "tag";
+            $("cxSrc").textContent = "本地日志";
+          }
           $("cxPlan").textContent = (cx.planType || "PLUS").toUpperCase();
           $("cxAge").textContent = fmtAge(cx.snapshotAt);
           var now = Date.now();
           $("cxRows").innerHTML = renderCodexTile("5 小时", cx.primary, now, warn) + renderCodexTile("每周", cx.secondary, now, warn);
         } else {
+          $("cxSrc").style.display = "";
           $("cxSrc").className = cx.status === "error" ? "tag danger" : "tag";
           $("cxSrc").textContent = cx.status === "error" ? "异常" : "无日志";
+          $("cxPlan").textContent = "PLUS";
           $("cxRows").innerHTML = '<div class="foot-bar" style="grid-column:span 2">' + esc(cx.error || "暂无 ChatGPT 会话记录") + '</div>';
         }
 
@@ -333,34 +376,48 @@
           var fh = ag.fiveHour || {}, wk = ag.weekly || {};
           var official = fh.quotaSource === "official" || wk.quotaSource === "official";
           if (official) {
-            $("agSrc").className = "tag accent"; $("agSrc").textContent = "官方精确";
-          } else if (ag.officialStale) {
-            $("agSrc").className = "tag warn"; $("agSrc").textContent = "官方待刷新";
+            $("agSrc").style.display = "none";
           } else {
-            $("agSrc").className = "tag"; $("agSrc").textContent = fh.quotaSource === "cap" ? "参考上限" : "本地还原";
+            $("agSrc").style.display = "";
+            if (ag.officialStale) {
+              $("agSrc").className = "tag warn"; $("agSrc").textContent = "官方待刷新";
+            } else {
+              $("agSrc").className = "tag"; $("agSrc").textContent = fh.quotaSource === "cap" ? "参考上限" : "本地还原";
+            }
           }
-          $("agPlan").textContent = ag.planTier ? ag.planTier.replace(/^Google\s+/, "") : (ag.machines || []).length + "台设备";
+          var agTier = ag.planTier ? ag.planTier.replace(/^Google\s+(?:AI\s+)?/i, "").trim().toUpperCase() : "";
+          $("agPlan").textContent = agTier || "PRO";
           $("agAge").textContent = fmtAge(ag.officialSnapshotAt);
 
           var fhHtml = fh.remainingPercent != null
-            ? renderTile("5 小时", Math.round(fh.remainingPercent) + "%<small>剩余</small>", fh.remainingPercent, barGradient(fh.remainingPercent, warn), isValidTs(fh.resetsAt) ? "重置 " + fmtReset(fh.resetsAt) : "满额待机", fh.resetsAt)
-            : renderTile("5 小时", fmtTok(fh.netTokens) + "<small>净Token</small>", fh.isActive ? 50 : 0, "linear-gradient(90deg,#38bdf8,#818cf8)", isValidTs(fh.resetsAt) ? "推算 " + fmtReset(fh.resetsAt) : "已重置", fh.resetsAt);
+            ? renderTile("5 小时", Math.round(fh.remainingPercent) + "%<small>剩余</small>", fh.remainingPercent, barGradient(fh.remainingPercent, warn), isValidTs(fh.resetsAt) ? "重置 " + fmtReset(fh.resetsAt) : "满额待机", fh.resetsAt, fmtPaceHtml(fh.pacing, true, fh.resetsAt))
+            : renderTile("5 小时", fmtTok(fh.netTokens) + "<small>净Token</small>", fh.isActive ? 50 : 0, "linear-gradient(90deg,#38bdf8,#818cf8)", isValidTs(fh.resetsAt) ? "推算 " + fmtReset(fh.resetsAt) : "已重置", fh.resetsAt, "");
 
           var wkHtml = wk.remainingPercent != null
-            ? renderTile("每周", Math.round(wk.remainingPercent) + "%<small>剩余</small>", wk.remainingPercent, barGradient(wk.remainingPercent, warn), isValidTs(wk.resetsAt) ? "重置 " + fmtReset(wk.resetsAt) : "自然周", wk.resetsAt)
-            : renderTile("每周", fmtTok(wk.netTokens) + "<small>净Token</small>", 40, "linear-gradient(90deg,#38bdf8,#818cf8)", "周一 " + fmtReset(wk.resetsAt), wk.resetsAt);
+            ? renderTile("每周", Math.round(wk.remainingPercent) + "%<small>剩余</small>", wk.remainingPercent, barGradient(wk.remainingPercent, warn), isValidTs(wk.resetsAt) ? "重置 " + fmtReset(wk.resetsAt) : "自然周", wk.resetsAt, fmtPaceHtml(wk.pacing, true, wk.resetsAt))
+            : renderTile("每周", fmtTok(wk.netTokens) + "<small>净Token</small>", 40, "linear-gradient(90deg,#38bdf8,#818cf8)", "周一 " + fmtReset(wk.resetsAt), wk.resetsAt, "");
 
           $("agRows").innerHTML = fhHtml + wkHtml;
           var parts = [];
-          if (ag.thirdParty && ag.thirdParty.weekly && ag.thirdParty.weekly.remainingPercent != null && !ag.thirdParty.weekly.isExpired) {
-            parts.push("3P周余 " + Math.round(ag.thirdParty.weekly.remainingPercent) + "% (" + fmtReset(ag.thirdParty.weekly.resetsAt) + ")");
+          var tp5 = ag.thirdParty && ag.thirdParty.fiveHour;
+          if (tp5 && tp5.remainingPercent != null && !tp5.isExpired) {
+            parts.push("3P 5h " + Math.round(tp5.remainingPercent) + "%");
           }
-          parts.push((ag.machines || []).length + "设备 5h:" + fmtTok(fh.netTokens) + " / 周:" + fmtTok(wk.netTokens));
+          var tpw = ag.thirdParty && ag.thirdParty.weekly;
+          if (tpw && tpw.remainingPercent != null && !tpw.isExpired) {
+            parts.push("3P周 " + Math.round(tpw.remainingPercent) + "%" + (isValidTs(tpw.resetsAt) ? " (" + fmtReset(tpw.resetsAt) + ")" : ""));
+          }
+          if (ag.last1h && ag.last1h.netTokens > 0) {
+            parts.push("近1h " + fmtTok(ag.last1h.netTokens));
+          }
+          parts.push((ag.machines || []).length + "设备 5h:" + fmtTok(fh.netTokens) + "/周:" + fmtTok(wk.netTokens));
           if (ag.archiveError) parts.push("跨设备暂不可读");
-          $("agFoot").textContent = parts.join("  ·  ");
+          $("agFoot").textContent = parts.join(" · ");
         } else {
+          $("agSrc").style.display = "";
           $("agSrc").className = ag.status === "error" ? "tag danger" : "tag";
           $("agSrc").textContent = ag.status === "error" ? "异常" : "无数据";
+          $("agPlan").textContent = "PRO";
           $("agRows").innerHTML = '<div class="foot-bar" style="grid-column:span 2">' + esc(ag.error || "暂无 Antigravity 数据") + '</div>';
           $("agFoot").textContent = "";
         }
@@ -434,9 +491,22 @@
       };
 
       setInterval(function () {
+        var now = Date.now();
         document.querySelectorAll("[data-cd]").forEach(function (el) {
           var ms = Number(el.getAttribute("data-cd"));
           if (isValidTs(ms)) el.textContent = fmtCd(ms);
+        });
+        document.querySelectorAll("[data-pace-reset],[data-eta]").forEach(function (el) {
+          var rst = Number(el.getAttribute("data-pace-reset"));
+          if (isValidTs(rst) && now >= rst) {
+            el.style.display = "none";
+            return;
+          }
+          var eta = Number(el.getAttribute("data-eta"));
+          if (isValidTs(eta)) {
+            var cap = el.getAttribute("data-cap");
+            el.textContent = "预计 " + fmtEta(eta) + " 耗尽" + (cap ? " · " + cap : "");
+          }
         });
       }, 1000);
       load(false);

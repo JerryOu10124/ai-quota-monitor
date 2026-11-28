@@ -107,6 +107,7 @@ async function status(force = false, officialSnapshot) {
     getCodexStatus(current, force, APP_ROOT),
     getAntigravityStatus(
       current.antigravity, force, APP_ROOT, current.antigravityOfficialPollSec, officialSnapshot,
+      current.codexWarnRemainingPct,
     ),
     getDeepseekStatus(current, force),
   ]);
