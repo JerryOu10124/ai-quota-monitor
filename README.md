@@ -91,6 +91,8 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 | `antigravityOfficialPollSec` | `300` | Antigravity 官方百分比后台静默同步间隔（秒，默认 5 分钟；设为 `0` 关闭自动同步仅保留手动刷新） |
 | `uiMode` | `"pill"` | 默认视图模式：`pill`（显示桌面迷你胶囊）或 `flyout`（仅托盘 + 详情弹窗） |
 | `flyoutPinned` | `true` | 详情弹窗是否置顶显示 |
+| `pillAutoHide` | `true` | 胶囊吸附在屏幕边缘时是否自动缩进为微光条（默认开启） |
+| `pillDockEdge` | `"top"` | 胶囊吸附边缘：`top`（顶边）/ `left` / `right` / `none`（自由悬浮） |
 | `antigravity.dataDir` | `""` | 可选：跨设备 Antigravity 用量归档目录（开启 `mergeCrossDevice` 后合并展示） |
 | `antigravity.fiveHourCapUsd` / `weeklyCapUsd` | `0` | 可选：当官方额度未同步或已过期时的本地参考上限（美元） |
 
@@ -102,8 +104,9 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 - **60 秒自动轮询**：按 3 分钟缓存实时同步 ChatGPT 官方配额（无 CLI 时回退本地会话快照）、按 5 分钟缓存更新 DeepSeek 与 Antigravity 官方百分比（Antigravity 在后台非阻塞静默同步，有新对话活动时按 2 分钟加速同步；若官方重置时间已过，自动提示「官方待刷新」并回退本地推算）。
 - **手动点击「刷新」**：强制穿透所有缓存，实时查询 DeepSeek 余额并在后台静默触发 `agy` 隔离采集最新官方百分比。
 - **托盘与胶囊操作**：
+  - **贴边自动缩进**：拖到屏幕**顶边 / 左边 / 右边**自动吸边，鼠标离开后缩成 4.5px 状态微光条（颜色随最紧迫额度联动），划过微光条即展开，拖离边缘即解除；右键提供「贴边自动隐藏」开关与「吸附到屏幕顶边」快捷归位；
   - 左键托盘图标 / 单击胶囊：展开或收起主面板；
-  - 右键托盘 / 右键胶囊：支持 **切换迷你胶囊**、**窗口置顶**、**立即刷新全部**、**开机自启动**、**浏览器打开网页版**、**退出**。
+  - 右键托盘 / 右键胶囊：支持 **切换迷你胶囊**、**贴边自动隐藏**、**吸附到屏幕顶边**、**窗口置顶**、**立即刷新全部**、**开机自启动**、**浏览器打开网页版**、**退出**。
 
 ---
 
@@ -191,6 +194,8 @@ Download the repository ZIP from GitHub, extract it to a folder (e.g. `D:\ai-quo
 - `deepseekPollSec` (`300`): DeepSeek API cache TTL in seconds (bypassed on manual Refresh).
 - `antigravityOfficialPollSec` (`300`): Background auto-sync interval for Antigravity official quota in seconds (set to `0` for manual-only).
 - `uiMode` (`"pill"` | `"flyout"`): Show floating Mini Capsule or tray + flyout only.
+- `pillAutoHide` (`true`): Auto-collapse the Mini Capsule into a slim edge glow bar when docked (`top` / `left` / `right`); expand smoothly on hover.
+- `pillDockEdge` (`"top"` | `"left"` | `"right"` | `"none"`): Current docked screen edge (`none` = free-floating).
 - `antigravity.dataDir` & `mergeCrossDevice`: Optional path for merging cross-device Antigravity usage logs.
 
 ---
