@@ -432,7 +432,7 @@ function Poll-AsyncResult {
                 $script:PillEnabled = ($st.config.uiMode -eq 'pill')
             }
             if ($script:PillEnabled) {
-                Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none')
+                Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none' -and -not $script:FlyoutWin.IsVisible)
             } else {
                 Hide-PillWindow
             }
@@ -553,7 +553,6 @@ function Snap-PillToTopEdge {
     Save-UiPrefsAsync @{
         uiMode       = 'pill'
         pillDockEdge = 'top'
-        pillAutoHide = $script:PillAutoHide
         pillX        = [math]::Round($script:PillWin.Left)
         pillY        = [math]::Round($script:PillWin.Top)
     }
@@ -786,17 +785,18 @@ try {
             if ($dx -lt 4 -and $dy -lt 4) {
                 Show-FlyoutWindow -Toggle
             } else {
-                $edge = Get-PillDockEdge $script:PillWin 18.0
+                $sz = Get-PillSize $script:PillWin
+                $wa = Get-WorkAreaForRect $script:PillWin.Left $script:PillWin.Top $sz[0] $sz[1] $script:PillWin
+                $edge = Get-PillDockEdge $script:PillWin 18.0 $wa
                 $script:PillDockEdge = $edge
                 $script:PillToggledByUser = $true
                 $script:DockChangedByUser = $true
                 if ($edge -ne 'none') {
-                    $sz = Get-PillSize $script:PillWin
                     $script:PillAnchor = if ($edge -eq 'top') { $script:PillWin.Left + $sz[0] / 2.0 } else { $script:PillWin.Top + $sz[1] / 2.0 }
-                    Set-PillVisualState $script:PillWin $edge $false $script:PillAnchor
+                    Set-PillVisualState $script:PillWin $edge $false $script:PillAnchor $wa
                 } else {
                     $script:PillAnchor = [double]::NaN
-                    Set-PillVisualState $script:PillWin 'none' $false
+                    Set-PillVisualState $script:PillWin 'none' $false ([double]::NaN) $wa
                 }
                 Save-UiPrefsAsync @{
                     pillX        = [math]::Round($script:PillWin.Left)

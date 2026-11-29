@@ -163,6 +163,54 @@ function Get-WorkAreaForPoint([double]$x, [double]$y, $visual) {
     return [System.Windows.SystemParameters]::WorkArea
 }
 
+function Get-AllDpiWorkAreas($visual) {
+    $areas = @()
+    foreach ($scr in [System.Windows.Forms.Screen]::AllScreens) {
+        $areas += (Get-DpiWorkAreaForScreen $scr $visual)
+    }
+    if ($areas.Count -eq 0) {
+        $areas += [System.Windows.SystemParameters]::WorkArea
+    }
+    return $areas
+}
+
+function Get-WorkAreaForRect([double]$left, [double]$top, [double]$w, [double]$h, $visual) {
+    $areas = @(Get-AllDpiWorkAreas $visual)
+    $rw = [math]::Max(1.0, $w)
+    $rh = [math]::Max(1.0, $h)
+    $right = $left + $rw
+    $bottom = $top + $rh
+    $cx = $left + $rw / 2.0
+    $cy = $top + $rh / 2.0
+
+    $bestArea = $null
+    $bestOverlap = 0.0
+    foreach ($r in $areas) {
+        $ox = [math]::Max(0.0, [math]::Min($right, $r.Right) - [math]::Max($left, $r.Left))
+        $oy = [math]::Max(0.0, [math]::Min($bottom, $r.Bottom) - [math]::Max($top, $r.Top))
+        $area = $ox * $oy
+        if ($area -gt $bestOverlap) {
+            $bestOverlap = $area
+            $bestArea = $r
+        }
+    }
+    if ($bestArea) { return $bestArea }
+
+    $nearest = $null
+    $bestDistSq = [double]::PositiveInfinity
+    foreach ($r in $areas) {
+        $nx = [math]::Max($r.Left, [math]::Min($r.Right, $cx))
+        $ny = [math]::Max($r.Top, [math]::Min($r.Bottom, $cy))
+        $d2 = ($cx - $nx) * ($cx - $nx) + ($cy - $ny) * ($cy - $ny)
+        if ($d2 -lt $bestDistSq) {
+            $bestDistSq = $d2
+            $nearest = $r
+        }
+    }
+    if ($nearest) { return $nearest }
+    return [System.Windows.SystemParameters]::WorkArea
+}
+
 function Test-PointVisibleOnAnyScreen([double]$x, [double]$y, [double]$w, [double]$h, $visual) {
     $cx = $x + $w / 2.0
     $cy = $y + $h / 2.0
@@ -849,11 +897,11 @@ function Get-PillSize($pill) {
     return @(342.0, 65.0)
 }
 
-function Get-PillDockEdge($pill, [double]$Threshold = 18.0) {
+function Get-PillDockEdge($pill, [double]$Threshold = 18.0, $ScreenWorkArea = $null) {
     if (-not $pill) { return 'none' }
     $sz = Get-PillSize $pill
     $pw = $sz[0]; $ph = $sz[1]
-    $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
+    $wa = if ($ScreenWorkArea) { $ScreenWorkArea } else { Get-WorkAreaForRect $pill.Left $pill.Top $pw $ph $pill }
     $candidates = @(@(
         [pscustomobject]@{ Edge = 'top';   Dist = [math]::Max(0.0, $pill.Top - $wa.Top);          Order = 0 }
         [pscustomobject]@{ Edge = 'right'; Dist = [math]::Max(0.0, $wa.Right - ($pill.Left + $pw)); Order = 1 }
@@ -884,7 +932,7 @@ function Set-PillVisualState($pill, [string]$Edge, [bool]$Collapsed, [double]$An
         $ScreenWorkArea
     } elseif (-not [double]::IsNaN($pill.Left) -and -not [double]::IsNaN($pill.Top)) {
         $cur = Get-PillSize $pill
-        Get-WorkAreaForPoint ($pill.Left + $cur[0] / 2.0) ($pill.Top + $cur[1] / 2.0) $pill
+        Get-WorkAreaForRect $pill.Left $pill.Top $cur[0] $cur[1] $pill
     } else {
         Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $pill
     }
@@ -961,11 +1009,13 @@ function Position-FlyoutWindow($flyout, $pill) {
     if ($pill -and $pill.IsVisible) {
         $sz = Get-PillSize $pill
         $pw = $sz[0]; $ph = $sz[1]
-        $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
-        if ($pill.Left -le $wa.Left + 24) {
+        $wa = Get-WorkAreaForRect $pill.Left $pill.Top $pw $ph $pill
+        $fitsRight = ($pill.Left + $pw + 6 + $w) -le ($wa.Right - 10)
+        $fitsLeft  = ($pill.Left - $w - 6) -ge ($wa.Left + 10)
+        if ($pill.Left -le $wa.Left + 24 -and $fitsRight) {
             $left = $pill.Left + $pw + 6
             $top = $pill.Top
-        } elseif (($wa.Right - ($pill.Left + $pw)) -le 24) {
+        } elseif (($wa.Right - ($pill.Left + $pw)) -le 24 -and $fitsLeft) {
             $left = $pill.Left - $w - 6
             $top = $pill.Top
         } else {
