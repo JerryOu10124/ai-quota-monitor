@@ -412,18 +412,31 @@ function Poll-AsyncResult {
             $script:FlyoutPinned = if ($null -ne $st.config.flyoutPinned) { [bool]$st.config.flyoutPinned } else { $true }
             $script:FlyoutWin.Topmost = $script:FlyoutPinned
             if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
-            if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
-                $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
-                if (Test-PointVisibleOnAnyScreen $px $py 342 65 $script:PillWin) {
-                    $script:PillWin.Left = $px
-                    $script:PillWin.Top = $py
+            if (-not $script:AutoHideChangedByUser) {
+                $script:PillAutoHide = if ($null -ne $st.config.pillAutoHide) { [bool]$st.config.pillAutoHide } else { $true }
+            }
+            if (-not $script:DockChangedByUser) {
+                $script:PillDockEdge = if ($st.config.pillDockEdge -in @('none', 'top', 'left', 'right')) { $st.config.pillDockEdge } else { 'top' }
+                $script:PillAnchor = [double]::NaN
+                if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
+                    $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
+                    if (Test-PointVisibleOnAnyScreen $px $py 342 65 $script:PillWin) {
+                        $script:PillWin.Left = $px
+                        $script:PillWin.Top = $py
+                        if ($script:PillDockEdge -eq 'top') { $script:PillAnchor = $px + 171.0 }
+                        elseif ($script:PillDockEdge -in @('left', 'right')) { $script:PillAnchor = $py + 28.5 }
+                    }
                 }
             }
-            if ($st.config.uiMode -eq 'pill') {
-                Show-PillWindow
+            if (-not $script:PillToggledByUser) {
+                $script:PillEnabled = ($st.config.uiMode -eq 'pill')
+            }
+            if ($script:PillEnabled) {
+                Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none')
             } else {
                 Hide-PillWindow
             }
+            Update-PillMenuChecks
             if ($script:FlyoutWin.IsVisible) {
                 Position-FlyoutWindow $script:FlyoutWin $script:PillWin
             }
@@ -464,6 +477,9 @@ function Show-FlyoutWindow([switch]$Toggle) {
         $script:FlyoutWin.Hide()
         return
     }
+    if ($script:PillWin -and $script:PillWin.IsVisible -and $script:PillCollapsed) {
+        Expand-PillIfDocked
+    }
     $script:FlyoutWin.Topmost = $script:FlyoutPinned
     if (-not $script:FlyoutWin.IsVisible) {
         $script:FlyoutWin.Show()
@@ -479,24 +495,115 @@ function Show-FlyoutWindow([switch]$Toggle) {
     } catch { }
 }
 
-function Show-PillWindow {
-    if (-not $script:PillWin.IsVisible) {
-        $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
-        if ($null -eq $script:PillWin.Left -or [double]::IsNaN($script:PillWin.Left) -or
-            -not (Test-PointVisibleOnAnyScreen $script:PillWin.Left $script:PillWin.Top 342 65 $script:PillWin)) {
-            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 356)
-            $script:PillWin.Top = [math]::Max($wa.Top + 12, $wa.Bottom - 76)
+function Stop-PillHideTimer {
+    if ($script:PillHideTimer) { $script:PillHideTimer.Stop() }
+}
+
+function Update-PillMenuChecks {
+    if ($script:PillMenuItem) { $script:PillMenuItem.Checked = $script:PillEnabled }
+    if ($script:TrayAutoHideItem) { $script:TrayAutoHideItem.Checked = $script:PillAutoHide }
+    if ($script:PillAutoHideItem) { $script:PillAutoHideItem.IsChecked = $script:PillAutoHide }
+}
+
+function Get-CurrentPillAnchor {
+    $sz = Get-PillSize $script:PillWin
+    if ($script:PillDockEdge -eq 'top') { return $script:PillWin.Left + $sz[0] / 2.0 }
+    return $script:PillWin.Top + $sz[1] / 2.0
+}
+
+function Expand-PillIfDocked {
+    Stop-PillHideTimer
+    if ($script:PillCollapsed -and $script:PillWin) {
+        Set-PillVisualState $script:PillWin $script:PillDockEdge $false $script:PillAnchor
+        $script:PillCollapsed = $false
+        if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) {
+            Position-FlyoutWindow $script:FlyoutWin $script:PillWin
         }
-        $script:PillWin.Topmost = $true
+    }
+}
+
+function Request-PillAutoCollapse {
+    Stop-PillHideTimer
+    if (-not $script:PillHideTimer -or -not $script:PillWin -or -not $script:PillWin.IsVisible) { return }
+    if (-not $script:PillAutoHide -or $script:PillDockEdge -eq 'none' -or $script:IsDraggingPill) { return }
+    if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) { return }
+    if ($script:PillWin.ContextMenu -and $script:PillWin.ContextMenu.IsOpen) { return }
+    $script:PillHideTimer.Start()
+}
+
+function Snap-PillToTopEdge {
+    Stop-PillHideTimer
+    $script:PillEnabled = $true
+    $script:PillToggledByUser = $true
+    $script:DockChangedByUser = $true
+    $script:PillDockEdge = 'top'
+    $script:PillCollapsed = $false
+    $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
+    $script:PillAnchor = $wa.Left + $wa.Width / 2.0
+    $script:PillWin.Topmost = $true
+    Set-PillVisualState $script:PillWin 'top' $false $script:PillAnchor $wa
+    if (-not $script:PillWin.IsVisible) {
         $script:PillWin.Show()
         $script:PillWin.UpdateLayout()
+        $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
+        $script:PillAnchor = $wa.Left + $wa.Width / 2.0
+        Set-PillVisualState $script:PillWin 'top' $false $script:PillAnchor $wa
     }
-    if ($script:PillMenuItem) { $script:PillMenuItem.Checked = $true }
+    Update-PillMenuChecks
+    Save-UiPrefsAsync @{
+        uiMode       = 'pill'
+        pillDockEdge = 'top'
+        pillAutoHide = $script:PillAutoHide
+        pillX        = [math]::Round($script:PillWin.Left)
+        pillY        = [math]::Round($script:PillWin.Top)
+    }
+    Request-PillAutoCollapse
+}
+
+function Show-PillWindow([switch]$InitialCollapsed) {
+    $script:PillEnabled = $true
+    $script:PillWin.Topmost = $true
+    $primaryWa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $script:PillWin
+    $curSz = Get-PillSize $script:PillWin
+    $curW = $curSz[0]; $curH = $curSz[1]
+    $hasValidPos = (-not [double]::IsNaN($script:PillWin.Left)) -and (-not [double]::IsNaN($script:PillWin.Top)) -and
+        (Test-PointVisibleOnAnyScreen $script:PillWin.Left $script:PillWin.Top $curW $curH $script:PillWin)
+    $wa = if ($hasValidPos) {
+        Get-WorkAreaForPoint ($script:PillWin.Left + $curW / 2.0) ($script:PillWin.Top + $curH / 2.0) $script:PillWin
+    } else {
+        $primaryWa
+    }
+    if (-not $hasValidPos) {
+        if ($script:PillDockEdge -eq 'none') {
+            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 356)
+            $script:PillWin.Top  = [math]::Max($wa.Top + 12,  $wa.Bottom - 76)
+        } else {
+            $script:PillAnchor = if ($script:PillDockEdge -eq 'top') { $wa.Left + $wa.Width / 2.0 } else { $wa.Top + $wa.Height / 2.0 }
+        }
+    } elseif ($script:PillDockEdge -ne 'none' -and [double]::IsNaN($script:PillAnchor)) {
+        $script:PillAnchor = if ($script:PillDockEdge -eq 'top') { $script:PillWin.Left + $curW / 2.0 } else { $script:PillWin.Top + $curH / 2.0 }
+    }
+
+    $collapsed = [bool]($InitialCollapsed -and $script:PillAutoHide -and $script:PillDockEdge -ne 'none')
+    $wasVisible = $script:PillWin.IsVisible
+    Set-PillVisualState $script:PillWin $script:PillDockEdge $collapsed $script:PillAnchor $wa
+    if (-not $wasVisible) {
+        $script:PillWin.Show()
+        $script:PillWin.UpdateLayout()
+        $postSz = Get-PillSize $script:PillWin
+        $wa2 = Get-WorkAreaForPoint ($script:PillWin.Left + $postSz[0] / 2.0) ($script:PillWin.Top + $postSz[1] / 2.0) $script:PillWin
+        Set-PillVisualState $script:PillWin $script:PillDockEdge $collapsed $script:PillAnchor $wa2
+    }
+    $script:PillCollapsed = $collapsed
+    Update-PillMenuChecks
 }
 
 function Hide-PillWindow {
+    Stop-PillHideTimer
+    $script:PillEnabled = $false
+    $script:PillCollapsed = $false
     if ($script:PillWin.IsVisible) { $script:PillWin.Hide() }
-    if ($script:PillMenuItem) { $script:PillMenuItem.Checked = $false }
+    Update-PillMenuChecks
 }
 
 # Session-local single instance guard (no cross-session conflict, no hardcoded path kill)
@@ -531,6 +638,18 @@ $script:IsExiting = $false
 $script:FlyoutPinned = $true
 $script:SettingsOpen = $false
 $script:ConfigAppliedOnce = $false
+$script:PillEnabled = $true
+$script:PillToggledByUser = $false
+$script:AutoHideChangedByUser = $false
+$script:DockChangedByUser = $false
+$script:PillAutoHide = $true
+$script:PillDockEdge = 'top'
+$script:PillCollapsed = $false
+$script:PillAnchor = [double]::NaN
+$script:IsDraggingPill = $false
+$script:PillHideTimer = $null
+$script:PillAutoHideItem = $null
+$script:TrayAutoHideItem = $null
 
 try {
     $probe = Test-OwnedServer
@@ -573,9 +692,28 @@ try {
     $script:FlyoutWin = New-FlyoutWindow
     $script:PillWin = New-PillWindow
 
+    $script:PillHideTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:PillHideTimer.Interval = [TimeSpan]::FromMilliseconds(450)
+    $script:PillHideTimer.add_Tick({
+        Stop-PillHideTimer
+        if (-not $script:PillWin -or -not $script:PillWin.IsVisible) { return }
+        if (-not $script:PillAutoHide -or $script:PillDockEdge -eq 'none' -or $script:IsDraggingPill) { return }
+        if ($script:PillWin.IsMouseOver) { return }
+        if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) { return }
+        if ($script:PillWin.ContextMenu -and $script:PillWin.ContextMenu.IsOpen) { return }
+        $script:PillAnchor = Get-CurrentPillAnchor
+        Set-PillVisualState $script:PillWin $script:PillDockEdge $true $script:PillAnchor
+        $script:PillCollapsed = $true
+    })
+
     $script:FlyoutWin.add_Closing({
         param($s, $e)
         if (-not $script:IsExiting) { $e.Cancel = $true; $s.Hide() }
+    })
+    $script:FlyoutWin.add_IsVisibleChanged({
+        if (-not $script:FlyoutWin.IsVisible) {
+            Request-PillAutoCollapse
+        }
     })
     $script:PillWin.add_Closing({
         param($s, $e)
@@ -604,12 +742,14 @@ try {
         Save-UiPrefsAsync @{ flyoutPinned = $script:FlyoutPinned }
     })
     $script:FlyoutWin.FindName('BtnPill').add_Click({
+        $script:PillToggledByUser = $true
         if ($script:PillWin.IsVisible) {
             Hide-PillWindow
             Save-UiPrefsAsync @{ uiMode = 'flyout' }
         } else {
             Show-PillWindow
             Save-UiPrefsAsync @{ uiMode = 'pill' }
+            Request-PillAutoCollapse
         }
     })
     $script:FlyoutWin.FindName('BtnSettings').add_Click({
@@ -619,18 +759,52 @@ try {
         }
     })
 
+    $script:PillWin.add_MouseEnter({
+        if ([System.Windows.Input.Mouse]::LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) { return }
+        Expand-PillIfDocked
+    })
+    $script:PillWin.add_MouseLeave({
+        Request-PillAutoCollapse
+    })
+
     $script:PillDownPos = $null
     $script:PillWin.add_MouseLeftButtonDown({
         param($s, $e)
+        if ($script:PillCollapsed) { Expand-PillIfDocked }
+        Stop-PillHideTimer
         $script:PillDownPos = New-Object System.Windows.Point($script:PillWin.Left, $script:PillWin.Top)
-        try { $script:PillWin.DragMove() } catch { }
+        $script:IsDraggingPill = $true
+        try {
+            $script:PillWin.DragMove()
+        } catch {
+        } finally {
+            $script:IsDraggingPill = $false
+        }
         if ($script:PillDownPos) {
             $dx = [math]::Abs($script:PillWin.Left - $script:PillDownPos.X)
             $dy = [math]::Abs($script:PillWin.Top - $script:PillDownPos.Y)
             if ($dx -lt 4 -and $dy -lt 4) {
                 Show-FlyoutWindow -Toggle
             } else {
-                Save-UiPrefsAsync @{ pillX = [math]::Round($script:PillWin.Left); pillY = [math]::Round($script:PillWin.Top); uiMode = 'pill' }
+                $edge = Get-PillDockEdge $script:PillWin 18.0
+                $script:PillDockEdge = $edge
+                $script:PillToggledByUser = $true
+                $script:DockChangedByUser = $true
+                if ($edge -ne 'none') {
+                    $sz = Get-PillSize $script:PillWin
+                    $script:PillAnchor = if ($edge -eq 'top') { $script:PillWin.Left + $sz[0] / 2.0 } else { $script:PillWin.Top + $sz[1] / 2.0 }
+                    Set-PillVisualState $script:PillWin $edge $false $script:PillAnchor
+                } else {
+                    $script:PillAnchor = [double]::NaN
+                    Set-PillVisualState $script:PillWin 'none' $false
+                }
+                Save-UiPrefsAsync @{
+                    pillX        = [math]::Round($script:PillWin.Left)
+                    pillY        = [math]::Round($script:PillWin.Top)
+                    pillDockEdge = $edge
+                    uiMode       = 'pill'
+                }
+                Request-PillAutoCollapse
             }
         }
     })
@@ -639,15 +813,35 @@ try {
     $pmOpen.add_Click({ Show-FlyoutWindow -Toggle })
     $pmRef = New-Object System.Windows.Controls.MenuItem; $pmRef.Header = '立即刷新全部'
     $pmRef.add_Click({ Start-AsyncStatusFetch -ForceRefresh $true })
+    $script:PillAutoHideItem = New-Object System.Windows.Controls.MenuItem
+    $script:PillAutoHideItem.Header = '贴边自动隐藏'
+    $script:PillAutoHideItem.IsCheckable = $true
+    $script:PillAutoHideItem.IsChecked = $script:PillAutoHide
+    $script:PillAutoHideItem.add_Click({
+        $script:AutoHideChangedByUser = $true
+        $script:PillAutoHide = [bool]$script:PillAutoHideItem.IsChecked
+        Update-PillMenuChecks
+        Save-UiPrefsAsync @{ pillAutoHide = $script:PillAutoHide }
+        if (-not $script:PillAutoHide) { Expand-PillIfDocked } else { Request-PillAutoCollapse }
+    })
+    $pmSnapTop = New-Object System.Windows.Controls.MenuItem; $pmSnapTop.Header = '吸附到屏幕顶边'
+    $pmSnapTop.add_Click({ Snap-PillToTopEdge })
     $pmHide = New-Object System.Windows.Controls.MenuItem; $pmHide.Header = '隐藏悬浮胶囊到托盘'
-    $pmHide.add_Click({ Hide-PillWindow; Save-UiPrefsAsync @{ uiMode = 'flyout' } })
+    $pmHide.add_Click({
+        $script:PillToggledByUser = $true
+        Hide-PillWindow
+        Save-UiPrefsAsync @{ uiMode = 'flyout' }
+    })
     $pmExit = New-Object System.Windows.Controls.MenuItem; $pmExit.Header = '退出'
     $pmExit.add_Click({ $script:IsExiting = $true; $app.Shutdown() })
     [void]$pillMenu.Items.Add($pmOpen)
     [void]$pillMenu.Items.Add($pmRef)
+    [void]$pillMenu.Items.Add($script:PillAutoHideItem)
+    [void]$pillMenu.Items.Add($pmSnapTop)
     [void]$pillMenu.Items.Add($pmHide)
     [void]$pillMenu.Items.Add((New-Object System.Windows.Controls.Separator))
     [void]$pillMenu.Items.Add($pmExit)
+    $pillMenu.add_Closed({ Request-PillAutoCollapse })
     $script:PillWin.ContextMenu = $pillMenu
 
     $script:Icons = @{
@@ -664,14 +858,26 @@ try {
     $trayMenu.Items.Add('打开 / 隐藏详情面板').add_Click({ Show-FlyoutWindow -Toggle })
     $script:PillMenuItem = $trayMenu.Items.Add('桌面迷你悬浮胶囊')
     $script:PillMenuItem.add_Click({
+        $script:PillToggledByUser = $true
         if ($script:PillWin.IsVisible) {
             Hide-PillWindow
             Save-UiPrefsAsync @{ uiMode = 'flyout' }
         } else {
             Show-PillWindow
             Save-UiPrefsAsync @{ uiMode = 'pill' }
+            Request-PillAutoCollapse
         }
     })
+    $script:TrayAutoHideItem = $trayMenu.Items.Add('贴边自动隐藏')
+    $script:TrayAutoHideItem.Checked = $script:PillAutoHide
+    $script:TrayAutoHideItem.add_Click({
+        $script:AutoHideChangedByUser = $true
+        $script:PillAutoHide = -not $script:PillAutoHide
+        Update-PillMenuChecks
+        Save-UiPrefsAsync @{ pillAutoHide = $script:PillAutoHide }
+        if (-not $script:PillAutoHide) { Expand-PillIfDocked } else { Request-PillAutoCollapse }
+    })
+    $trayMenu.Items.Add('吸附到屏幕顶边').add_Click({ Snap-PillToTopEdge })
     $script:PinMenuItem = $trayMenu.Items.Add('面板置顶显示')
     $script:PinMenuItem.Checked = $script:FlyoutPinned
     $script:PinMenuItem.add_Click({
@@ -704,8 +910,8 @@ try {
     $fastTimer.add_Tick({
         Poll-AsyncResult
         if ($showEvent.WaitOne(0)) {
-            if ($script:LatestStatus -and $script:LatestStatus.config.uiMode -eq 'pill') {
-                Show-PillWindow
+            if ($script:PillEnabled) {
+                Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none')
             }
             Show-FlyoutWindow
         }
@@ -731,6 +937,7 @@ try {
     Write-TrayLog ("Fatal tray error: " + $_.Exception.ToString())
 } finally {
     $script:IsExiting = $true
+    Stop-PillHideTimer
     if ($fastTimer) { $fastTimer.Stop() }
     if ($pollTimer) { $pollTimer.Stop() }
     if ($script:HttpClient) { $script:HttpClient.Dispose() }

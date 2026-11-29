@@ -11,6 +11,8 @@
   "flyoutPinned": true,
   "pillX": null,
   "pillY": null,
+  "pillAutoHide": true,
+  "pillDockEdge": "top",
   "antigravity": {
     "dataDir": "",
     "mergeCrossDevice": true,

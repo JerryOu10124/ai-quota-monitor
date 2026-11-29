@@ -132,10 +132,18 @@ function Set-ProgressBarWidth($barEl, [double]$pct, [string]$startHex, [string]$
 function Get-DpiWorkAreaForScreen($screen, $visual) {
     $sx = 1.0; $sy = 1.0
     try {
-        $src = [System.Windows.PresentationSource]::FromVisual($visual)
+        $src = if ($visual) { [System.Windows.PresentationSource]::FromVisual($visual) } else { $null }
         if ($src -and $src.CompositionTarget) {
             $m = $src.CompositionTarget.TransformFromDevice
             $sx = $m.M11; $sy = $m.M22
+        } else {
+            $g = [System.Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
+            try {
+                if ($g.DpiX -gt 0) { $sx = 96.0 / $g.DpiX }
+                if ($g.DpiY -gt 0) { $sy = 96.0 / $g.DpiY }
+            } finally {
+                $g.Dispose()
+            }
         }
     } catch { }
     $wa = $screen.WorkingArea
@@ -517,101 +525,110 @@ function New-PillWindow {
         Title="AI Quota Pill"
         SizeToContent="WidthAndHeight"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
-        ShowInTaskbar="False" ResizeMode="NoResize" Topmost="True"
+        ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize" Topmost="True"
         SnapsToDevicePixels="True" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="ClearType">
-  <Border Margin="8" BorderThickness="1" CornerRadius="14" Padding="14,7.5" Cursor="Hand">
-    <Border.Background>
-      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#F2171B26" Offset="0"/>
-        <GradientStop Color="#F60B0D13" Offset="1"/>
-      </LinearGradientBrush>
-    </Border.Background>
-    <Border.BorderBrush>
-      <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-        <GradientStop Color="#4C546E" Offset="0"/>
-        <GradientStop Color="#222736" Offset="1"/>
-      </LinearGradientBrush>
-    </Border.BorderBrush>
-    <Border.Effect>
-      <DropShadowEffect BlurRadius="16" ShadowDepth="3" Color="#000000" Opacity="0.58"/>
-    </Border.Effect>
-    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-      <!-- Bay 1: GPT -->
-      <Grid MinWidth="96">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="2"/>
-          <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <Grid Grid.Row="0">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse x:Name="PillCxDot" Width="6.5" Height="6.5" Fill="#34D399" Margin="0,0,5,0" VerticalAlignment="Center"/>
-            <TextBlock Text="GPT" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
-            <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
-            <TextBlock x:Name="PillCx5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          </StackPanel>
+  <Grid x:Name="PillRoot" Background="#01000000" Cursor="Hand">
+    <Border x:Name="PillCard" Margin="8" BorderThickness="1" CornerRadius="14" Padding="14,7.5">
+      <Border.Background>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#F2171B26" Offset="0"/>
+          <GradientStop Color="#F60B0D13" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.Background>
+      <Border.BorderBrush>
+        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+          <GradientStop Color="#4C546E" Offset="0"/>
+          <GradientStop Color="#222736" Offset="1"/>
+        </LinearGradientBrush>
+      </Border.BorderBrush>
+      <Border.Effect>
+        <DropShadowEffect BlurRadius="16" ShadowDepth="3" Color="#000000" Opacity="0.58"/>
+      </Border.Effect>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <!-- Bay 1: GPT -->
+        <Grid MinWidth="96">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Grid Grid.Row="0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Ellipse x:Name="PillCxDot" Width="6.5" Height="6.5" Fill="#34D399" Margin="0,0,5,0" VerticalAlignment="Center"/>
+              <TextBlock Text="GPT" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+              <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
+              <TextBlock x:Name="PillCx5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Grid>
+          <Grid Grid.Row="2">
+            <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <Border x:Name="PillCxBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#34D399" HorizontalAlignment="Left"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+              <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
+              <TextBlock x:Name="PillCxWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Grid>
         </Grid>
-        <Grid Grid.Row="2">
-          <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
-            <Border x:Name="PillCxBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#34D399" HorizontalAlignment="Left"/>
-          </Border>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
-            <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
-            <TextBlock x:Name="PillCxWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          </StackPanel>
+
+        <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
+
+        <!-- Bay 2: AGY -->
+        <Grid MinWidth="96">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <Grid Grid.Row="0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Ellipse x:Name="PillAgDot" Width="6.5" Height="6.5" Fill="#38BDF8" Margin="0,0,5,0" VerticalAlignment="Center"/>
+              <TextBlock Text="AGY" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+              <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
+              <TextBlock x:Name="PillAg5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Grid>
+          <Grid Grid.Row="2">
+            <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
+              <Border x:Name="PillAgBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#38BDF8" HorizontalAlignment="Left"/>
+            </Border>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
+              <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
+              <TextBlock x:Name="PillAgWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Grid>
         </Grid>
-      </Grid>
 
-      <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
+        <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
 
-      <!-- Bay 2: AGY -->
-      <Grid MinWidth="96">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="2"/>
-          <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <Grid Grid.Row="0">
-          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-            <Ellipse x:Name="PillAgDot" Width="6.5" Height="6.5" Fill="#38BDF8" Margin="0,0,5,0" VerticalAlignment="Center"/>
-            <TextBlock Text="AGY" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
+        <!-- Bay 3: DS -->
+        <Grid MinWidth="54">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="2"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+          <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse x:Name="PillDsDot" Width="6.5" Height="6.5" Fill="#A78BFA" Margin="0,0,5,0" VerticalAlignment="Center"/>
+            <TextBlock Text="DS" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
           </StackPanel>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
-            <TextBlock Text="5h" FontFamily="Segoe UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,1,3,0"/>
-            <TextBlock x:Name="PillAg5hVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          </StackPanel>
+          <TextBlock Grid.Row="2" x:Name="PillDsText" Text="--" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F8FAFC" VerticalAlignment="Center"/>
         </Grid>
-        <Grid Grid.Row="2">
-          <Border Width="34" Height="3.5" CornerRadius="1.75" Background="#1D2230" HorizontalAlignment="Left" VerticalAlignment="Center">
-            <Border x:Name="PillAgBar" Width="0" Height="3.5" CornerRadius="1.75" Background="#38BDF8" HorizontalAlignment="Left"/>
-          </Border>
-          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="8,0,0,0">
-            <TextBlock Text="周" FontFamily="Microsoft YaHei UI" FontSize="9.5" Foreground="#64748B" VerticalAlignment="Center" Margin="0,0.5,3,0"/>
-            <TextBlock x:Name="PillAgWkVal" Text="--" FontFamily="Segoe UI Semibold" FontSize="11" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-          </StackPanel>
-        </Grid>
-      </Grid>
-
-      <Rectangle Width="1" Height="26" Fill="#272D3D" Margin="12,0" VerticalAlignment="Center"/>
-
-      <!-- Bay 3: DS -->
-      <Grid MinWidth="54">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="2"/>
-          <RowDefinition Height="Auto"/>
-        </Grid.RowDefinitions>
-        <StackPanel Grid.Row="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <Ellipse x:Name="PillDsDot" Width="6.5" Height="6.5" Fill="#A78BFA" Margin="0,0,5,0" VerticalAlignment="Center"/>
-          <TextBlock Text="DS" FontFamily="Segoe UI Semibold" FontSize="10.5" Foreground="#94A3B8" VerticalAlignment="Center"/>
-        </StackPanel>
-        <TextBlock Grid.Row="2" x:Name="PillDsText" Text="--" FontFamily="Segoe UI Semibold" FontSize="11.5" Foreground="#F8FAFC" VerticalAlignment="Center"/>
-      </Grid>
-    </StackPanel>
-  </Border>
+      </StackPanel>
+    </Border>
+    <Border x:Name="PillEdgeHit" Visibility="Collapsed" Background="#01000000" Width="96" Height="10" HorizontalAlignment="Left" VerticalAlignment="Top">
+      <Border x:Name="PillEdgeGlow" Width="72" Height="4.5" CornerRadius="2.25" Background="#34D399" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,1,0,0">
+        <Border.Effect>
+          <DropShadowEffect x:Name="PillEdgeShadow" BlurRadius="8" ShadowDepth="0" Color="#34D399" Opacity="0.72"/>
+        </Border.Effect>
+      </Border>
+    </Border>
+  </Grid>
 </Window>
 '@
     $reader = New-Object System.Xml.XmlNodeReader $xaml
@@ -819,21 +836,145 @@ function Show-SettingsDialog($Status, [string]$BaseUrl, [string]$StartupShortcut
     }
 }
 
+function Get-PillSize($pill) {
+    if ($pill -and $pill.ActualWidth -gt 4 -and $pill.ActualHeight -gt 4) {
+        return @([double]$pill.ActualWidth, [double]$pill.ActualHeight)
+    }
+    if ($pill) {
+        $hit = $pill.FindName('PillEdgeHit')
+        if ($hit -and $hit.Visibility -eq [System.Windows.Visibility]::Visible) {
+            return @([double]$hit.Width, [double]$hit.Height)
+        }
+    }
+    return @(342.0, 65.0)
+}
+
+function Get-PillDockEdge($pill, [double]$Threshold = 18.0) {
+    if (-not $pill) { return 'none' }
+    $sz = Get-PillSize $pill
+    $pw = $sz[0]; $ph = $sz[1]
+    $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
+    $candidates = @(@(
+        [pscustomobject]@{ Edge = 'top';   Dist = [math]::Max(0.0, $pill.Top - $wa.Top);          Order = 0 }
+        [pscustomobject]@{ Edge = 'right'; Dist = [math]::Max(0.0, $wa.Right - ($pill.Left + $pw)); Order = 1 }
+        [pscustomobject]@{ Edge = 'left';  Dist = [math]::Max(0.0, $pill.Left - $wa.Left);        Order = 2 }
+    ) | Where-Object { $_.Dist -le $Threshold } | Sort-Object Dist, Order)
+    if ($candidates.Count -gt 0) { return $candidates[0].Edge }
+    return 'none'
+}
+
+function Set-PillEdgeGlowColor($pill, [string]$HexColor) {
+    if (-not $pill -or -not $HexColor) { return }
+    $glow = $pill.FindName('PillEdgeGlow')
+    if ($glow) { $glow.Background = Convert-HexBrush $HexColor }
+    $shadow = $pill.FindName('PillEdgeShadow')
+    if ($shadow) {
+        try { $shadow.Color = [System.Windows.Media.ColorConverter]::ConvertFromString($HexColor) } catch { }
+    }
+}
+
+function Set-PillVisualState($pill, [string]$Edge, [bool]$Collapsed, [double]$AnchorCoord = [double]::NaN, $ScreenWorkArea = $null) {
+    if (-not $pill) { return }
+    if ($Edge -notin @('top', 'left', 'right', 'none')) { $Edge = 'none' }
+    $card = $pill.FindName('PillCard')
+    $hit  = $pill.FindName('PillEdgeHit')
+    $glow = $pill.FindName('PillEdgeGlow')
+
+    $wa = if ($ScreenWorkArea) {
+        $ScreenWorkArea
+    } elseif (-not [double]::IsNaN($pill.Left) -and -not [double]::IsNaN($pill.Top)) {
+        $cur = Get-PillSize $pill
+        Get-WorkAreaForPoint ($pill.Left + $cur[0] / 2.0) ($pill.Top + $cur[1] / 2.0) $pill
+    } else {
+        Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $pill
+    }
+
+    $card.Margin = switch ($Edge) {
+        'top'   { New-Object System.Windows.Thickness(8, 0, 8, 8) }
+        'left'  { New-Object System.Windows.Thickness(0, 8, 8, 8) }
+        'right' { New-Object System.Windows.Thickness(8, 8, 0, 8) }
+        default { New-Object System.Windows.Thickness(8, 8, 8, 8) }
+    }
+
+    if ($Collapsed -and $Edge -ne 'none') {
+        $card.Visibility = [System.Windows.Visibility]::Collapsed
+        $hit.Visibility  = [System.Windows.Visibility]::Visible
+        if ($Edge -eq 'top') {
+            $hit.Width = 96; $hit.Height = 10
+            $glow.Width = 72; $glow.Height = 4.5
+            $glow.HorizontalAlignment = 'Center'; $glow.VerticalAlignment = 'Top'
+            $glow.Margin = New-Object System.Windows.Thickness(0, 1, 0, 0)
+        } elseif ($Edge -eq 'left') {
+            $hit.Width = 10; $hit.Height = 56
+            $glow.Width = 4.5; $glow.Height = 44
+            $glow.HorizontalAlignment = 'Left'; $glow.VerticalAlignment = 'Center'
+            $glow.Margin = New-Object System.Windows.Thickness(1, 0, 0, 0)
+        } else {
+            $hit.Width = 10; $hit.Height = 56
+            $glow.Width = 4.5; $glow.Height = 44
+            $glow.HorizontalAlignment = 'Right'; $glow.VerticalAlignment = 'Center'
+            $glow.Margin = New-Object System.Windows.Thickness(0, 0, 1, 0)
+        }
+        $pill.UpdateLayout()
+        $hw = if ($pill.ActualWidth -gt 4) { [double]$pill.ActualWidth } else { [double]$hit.Width }
+        $hh = if ($pill.ActualHeight -gt 4) { [double]$pill.ActualHeight } else { [double]$hit.Height }
+        if ($Edge -eq 'top') {
+            $a = if ([double]::IsNaN($AnchorCoord)) { $wa.Left + $wa.Width / 2.0 } else { $AnchorCoord }
+            if ($wa.Width -gt 350) { $a = [math]::Max($wa.Left + 175, [math]::Min($wa.Right - 175, $a)) }
+            $pill.Left = [math]::Max($wa.Left + 4, [math]::Min($wa.Right - $hw - 4, $a - $hw / 2.0))
+            $pill.Top = $wa.Top
+        } else {
+            $a = if ([double]::IsNaN($AnchorCoord)) { $wa.Top + $wa.Height / 2.0 } else { $AnchorCoord }
+            if ($wa.Height -gt 80) { $a = [math]::Max($wa.Top + 36, [math]::Min($wa.Bottom - 36, $a)) }
+            $pill.Top = [math]::Max($wa.Top + 4, [math]::Min($wa.Bottom - $hh - 4, $a - $hh / 2.0))
+            $pill.Left = if ($Edge -eq 'left') { $wa.Left } else { $wa.Right - $hw }
+        }
+    } else {
+        $hit.Visibility  = [System.Windows.Visibility]::Collapsed
+        $card.Visibility = [System.Windows.Visibility]::Visible
+        $pill.UpdateLayout()
+        $pw = if ($pill.ActualWidth -gt 40) { [double]$pill.ActualWidth } else { 342.0 }
+        $ph = if ($pill.ActualHeight -gt 16) { [double]$pill.ActualHeight } else { 57.0 }
+        if ($Edge -eq 'top') {
+            $a = if ([double]::IsNaN($AnchorCoord)) { $wa.Left + $wa.Width / 2.0 } else { $AnchorCoord }
+            $pill.Left = [math]::Max($wa.Left + 4, [math]::Min($wa.Right - $pw - 4, $a - $pw / 2.0))
+            $pill.Top = $wa.Top
+        } elseif ($Edge -eq 'left') {
+            $a = if ([double]::IsNaN($AnchorCoord)) { $wa.Top + $wa.Height / 2.0 } else { $AnchorCoord }
+            $pill.Left = $wa.Left
+            $pill.Top = [math]::Max($wa.Top + 4, [math]::Min($wa.Bottom - $ph - 4, $a - $ph / 2.0))
+        } elseif ($Edge -eq 'right') {
+            $a = if ([double]::IsNaN($AnchorCoord)) { $wa.Top + $wa.Height / 2.0 } else { $AnchorCoord }
+            $pill.Left = $wa.Right - $pw
+            $pill.Top = [math]::Max($wa.Top + 4, [math]::Min($wa.Bottom - $ph - 4, $a - $ph / 2.0))
+        } elseif (-not [double]::IsNaN($pill.Left) -and -not [double]::IsNaN($pill.Top)) {
+            $pill.Left = [math]::Max($wa.Left, [math]::Min($wa.Right - $pw, $pill.Left))
+            $pill.Top  = [math]::Max($wa.Top,  [math]::Min($wa.Bottom - $ph, $pill.Top))
+        }
+    }
+}
+
 function Position-FlyoutWindow($flyout, $pill) {
     $flyout.UpdateLayout()
     $w = if ($flyout.ActualWidth -gt 100) { $flyout.ActualWidth } else { $flyout.Width }
     $h = if ($flyout.ActualHeight -gt 100) { $flyout.ActualHeight } else { 440 }
     if ($pill -and $pill.IsVisible) {
-        $pw = if ($pill.ActualWidth -gt 40) { $pill.ActualWidth } else { 342 }
-        $ph = if ($pill.ActualHeight -gt 16) { $pill.ActualHeight } else { 65 }
+        $sz = Get-PillSize $pill
+        $pw = $sz[0]; $ph = $sz[1]
         $wa = Get-WorkAreaForPoint ($pill.Left + $pw / 2.0) ($pill.Top + $ph / 2.0) $pill
-        $left = $pill.Left + ($pw - $w) / 2.0
-        $left = [math]::Max($wa.Left + 10, [math]::Min($wa.Right - $w - 10, $left))
-        $top = $pill.Top - $h - 4
-        if ($top -lt $wa.Top + 10) { $top = $pill.Top + $ph + 4 }
-        $top = [math]::Max($wa.Top + 10, [math]::Min($wa.Bottom - $h - 10, $top))
-        $flyout.Left = $left
-        $flyout.Top = $top
+        if ($pill.Left -le $wa.Left + 24) {
+            $left = $pill.Left + $pw + 6
+            $top = $pill.Top
+        } elseif (($wa.Right - ($pill.Left + $pw)) -le 24) {
+            $left = $pill.Left - $w - 6
+            $top = $pill.Top
+        } else {
+            $left = $pill.Left + ($pw - $w) / 2.0
+            $top = $pill.Top - $h - 4
+            if ($top -lt $wa.Top + 10) { $top = $pill.Top + $ph + 4 }
+        }
+        $flyout.Left = [math]::Max($wa.Left + 10, [math]::Min($wa.Right - $w - 10, $left))
+        $flyout.Top  = [math]::Max($wa.Top + 10,  [math]::Min($wa.Bottom - $h - 10, $top))
     } else {
         $wa = Get-DpiWorkAreaForScreen ([System.Windows.Forms.Screen]::PrimaryScreen) $flyout
         $flyout.Left = [math]::Max($wa.Left + 10, $wa.Right - $w - 10)
@@ -893,6 +1034,7 @@ function Update-WpfOffline($flyout, $pill) {
         $dsTb = $pill.FindName('PillDsText')
         $dsTb.Text = '离线'
         $dsTb.Foreground = Convert-HexBrush '#FB7185'
+        Set-PillEdgeGlowColor $pill '#EF4444'
     }
 }
 
@@ -1174,6 +1316,7 @@ function Update-WpfViews($flyout, $pill, $Status) {
     if ($cxDotColor -eq '#EF4444' -or $agDotColor -eq '#EF4444' -or $dsDotColor -eq '#EF4444') { $gColor = '#EF4444' }
     elseif ($cxDotColor -eq '#F59E0B' -or $agDotColor -eq '#F59E0B' -or $dsDotColor -eq '#F59E0B') { $gColor = '#F59E0B' }
     $flyout.FindName('GlobalDot').Fill = Convert-HexBrush $gColor
+    Set-PillEdgeGlowColor $pill $gColor
 }
 
 function Update-WpfCountdowns($flyout, $Status) {

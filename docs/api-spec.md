@@ -140,6 +140,8 @@ All HTTP endpoints bind strictly to `127.0.0.1:<port>` (default `18765`).
     "flyoutPinned": true,
     "pillX": null,
     "pillY": null,
+    "pillAutoHide": true,
+    "pillDockEdge": "top",
     "antigravity": {
       "dataDir": "",
       "mergeCrossDevice": true,

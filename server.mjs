@@ -14,6 +14,7 @@ const CONFIG_FILE = path.join(APP_ROOT, 'config.json');
 const PAGE_FILE = path.join(APP_ROOT, 'public', 'index.html');
 const HOST = '127.0.0.1';
 const DEFAULT_PORT = 18765;
+const VALID_DOCK_EDGES = new Set(['none', 'top', 'left', 'right']);
 const INSTANCE_TOKEN = process.env.AI_QUOTA_INSTANCE_TOKEN || crypto.randomBytes(16).toString('hex');
 
 function readJson(file) {
@@ -48,7 +49,14 @@ function loadConfig() {
     saveConfig(initial);
     return initial;
   }
-  return { ...example, ...saved, antigravity: { ...example.antigravity, ...saved.antigravity } };
+  const merged = { ...example, ...saved, antigravity: { ...example.antigravity, ...saved.antigravity } };
+  if (!Object.prototype.hasOwnProperty.call(saved, 'pillDockEdge') &&
+      Number.isFinite(saved?.pillX) && Number.isFinite(saved?.pillY)) {
+    merged.pillDockEdge = 'none';
+  }
+  merged.pillAutoHide = typeof merged.pillAutoHide === 'boolean' ? merged.pillAutoHide : true;
+  merged.pillDockEdge = VALID_DOCK_EDGES.has(merged.pillDockEdge) ? merged.pillDockEdge : 'top';
+  return merged;
 }
 
 let config;
@@ -86,6 +94,8 @@ async function publicConfig(current) {
     flyoutPinned: current.flyoutPinned,
     pillX: current.pillX,
     pillY: current.pillY,
+    pillAutoHide: current.pillAutoHide,
+    pillDockEdge: current.pillDockEdge,
     antigravity: {
       dataDir, mergeCrossDevice, fiveHourCapUsd, weeklyCapUsd, fiveHourResetAnchor, weeklyResetAnchor,
     },
@@ -157,6 +167,10 @@ async function updateConfig(body) {
 
   if (body.uiMode === 'flyout' || body.uiMode === 'pill') next.uiMode = body.uiMode;
   if (typeof body.flyoutPinned === 'boolean') next.flyoutPinned = body.flyoutPinned;
+  if (typeof body.pillAutoHide === 'boolean') next.pillAutoHide = body.pillAutoHide;
+  if (typeof body.pillDockEdge === 'string' && VALID_DOCK_EDGES.has(body.pillDockEdge)) {
+    next.pillDockEdge = body.pillDockEdge;
+  }
   for (const field of ['pillX', 'pillY']) {
     if (body[field] === null || Number.isFinite(body[field])) next[field] = body[field];
   }
