@@ -62,6 +62,8 @@ public static class AgyConPty {
         const uint CREATE_NO_WINDOW = 0x08000000;
         const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
         const uint WAIT_TIMEOUT = 258;
+        const int STARTF_USESHOWWINDOW = 0x00000001;
+        const short SW_HIDE = 0;
         var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = false };
         SafeFileHandle inRead = null, inWrite = null, outRead = null, outWrite = null;
         IntPtr hPC = IntPtr.Zero, attrList = IntPtr.Zero, hJob = IntPtr.Zero;
@@ -112,6 +114,8 @@ public static class AgyConPty {
 
             var si = new STARTUPINFOEX();
             si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+            si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
+            si.StartupInfo.wShowWindow = SW_HIDE;
             si.lpAttributeList = attrList;
             string logFile = Path.Combine(workDir, "agy.log");
             var cmd = new StringBuilder("\"" + exe + "\" --log-file \"" + logFile + "\" --settings \"" + settingsFile + "\"");
