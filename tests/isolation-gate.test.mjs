@@ -4,10 +4,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 import {
+  CHECK_CONHOST_SCRIPT,
   checkWindowsConHostDelegation,
   parseConHostCheckResult,
   isWindowsCliProbeAllowed,
@@ -27,6 +29,7 @@ const projectRoot = path.resolve(__dirname, '..');
 const isWin = process.platform === 'win32';
 const OLD_SNAPSHOT = 1704067200000;
 const FRESH_SNAPSHOT = Date.now() + 60_000;
+const execFileAsync = promisify(execFile);
 const ISOLATED_ENV = { AI_QUOTA_ISOLATED_DESKTOP: '1' };
 const conHostReply = status => ({ stdout: JSON.stringify({ status }) });
 
@@ -418,7 +421,7 @@ test('Windows ConHost checks re-read results and fail closed on any process erro
   assert.equal(calls.length, 4);
   const [exe, args, options] = calls[0];
   assert.equal(exe, 'powershell.exe');
-  assert.deepEqual(args.slice(0, 3), ['-NoProfile', '-NonInteractive', '-Command']);
+  assert.deepEqual(args, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', CHECK_CONHOST_SCRIPT]);
   assert.deepEqual(options, { windowsHide: true, timeout: 4000 });
   const denied = parseConHostCheckResult('');
   for (const stdout of ['broken JSON', '']) {
@@ -440,6 +443,31 @@ test('Windows ConHost check can read the host registry without changing it', { s
   assert.equal(typeof result.ok, 'boolean');
   if (result.ok) assert.deepEqual(result, { ok: true });
   else assert.equal(typeof result.error, 'string');
+});
+
+test('Resolve-ConHostStatus handles Windows 10 delegation support boundaries safely', { skip: !isWin }, async () => {
+  const cases = [
+    { build: 19043, ubr: null, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19044, ubr: 1865, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19045, ubr: 2251, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19044, ubr: 2311, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: 19045, ubr: 3031, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: 22631, ubr: 4169, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: null, ubr: 2000, startup: 'missing', policy: 'none', expected: 'read_failed' },
+    { build: 19045, ubr: null, startup: 'missing', policy: 'none', expected: 'read_failed' },
+    { build: 19043, ubr: 1000, startup: 'other', policy: 'none', expected: 'not_conhost' },
+    { build: 19043, ubr: 1000, startup: 'missing', policy: 'conflict', expected: 'policy_conflict' },
+    { build: 26100, ubr: 1, startup: 'conhost', policy: 'conflict', expected: 'policy_conflict' },
+    { build: 26100, ubr: 1, startup: 'conhost', policy: 'none', expected: 'ok' },
+  ];
+  const psCases = cases.map(c =>
+    `(Resolve-ConHostStatus -BuildNumber ${c.build === null ? '$null' : c.build} -Ubr ${c.ubr === null ? '$null' : c.ubr} -StartupState '${c.startup}' -PolicyState '${c.policy}')`,
+  ).join(', ');
+  const script = `. '${CHECK_CONHOST_SCRIPT.replace(/'/g, "''")}'; @(${psCases}) | ConvertTo-Json -Compress`;
+  const { stdout } = await execFileAsync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script,
+  ], { windowsHide: true, timeout: 4000 });
+  assert.deepEqual(JSON.parse(stdout), cases.map(c => c.expected));
 });
 
 test('Codex does not retry a legacy CLI after ConHost delegation drifts', { skip: !isWin }, async () => {
@@ -522,7 +550,11 @@ for (const status of ['not_conhost', 'read_failed']) {
       const agyText = JSON.stringify(agySnapshot);
       await fs.writeFile(codexFile, codexText);
       await fs.writeFile(agyFile, agyText);
-      assert.deepEqual(await syncOfficialAntigravityQuota(tmp, env, queryFn), agySnapshot);
+      const syncedBlocked = await syncOfficialAntigravityQuota(tmp, env, queryFn);
+      assert.equal(syncedBlocked.status, 'ok');
+      assert.equal(syncedBlocked.snapshotAt, OLD_SNAPSHOT);
+      assert.deepEqual(syncedBlocked.buckets, agySnapshot.buckets);
+      assert.match(syncedBlocked.error, /Windows Console Host/);
 
       for (const force of [false, true]) {
         const codex = await getCodexStatus({}, force, tmp, env, queryFn);
@@ -531,8 +563,12 @@ for (const status of ['not_conhost', 'read_failed']) {
         const agy = await getAntigravityStatus({}, force, tmp, 300, undefined, 20, env, queryFn);
         assert.equal(agy.officialStatus, 'ok');
         assert.equal(agy.officialSnapshotAt, OLD_SNAPSHOT);
-        assert.equal(agy.officialError, null);
+        assert.match(agy.officialError, /Windows Console Host/);
       }
+      const manualSyncStatus = await getAntigravityStatus({}, false, tmp, 300, syncedBlocked, 20, env, queryFn);
+      assert.equal(manualSyncStatus.officialStatus, 'ok');
+      assert.equal(manualSyncStatus.officialSnapshotAt, OLD_SNAPSHOT);
+      assert.match(manualSyncStatus.officialError, /Windows Console Host/);
       assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
       assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
       assert.deepEqual(await listProbeArtifacts(dataDir), []);
