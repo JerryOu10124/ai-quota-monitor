@@ -8,12 +8,16 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  CONHOST_DELEGATION_GUID,
+  checkWindowsConHostDelegation,
+  parseConHostRegQuery,
   isWindowsCliProbeAllowed,
   fetchLiveCodexRateLimits,
   getCodexStatus,
 } from '../lib/codex.mjs';
 
 import {
+  checkWindowsConHostDelegation as checkWindowsConHostDelegationFromAntigravity,
   isWindowsCliProbeAllowed as isWindowsCliProbeAllowedFromAntigravity,
   syncOfficialAntigravityQuota,
   getAntigravityStatus,
@@ -24,6 +28,15 @@ const projectRoot = path.resolve(__dirname, '..');
 const isWin = process.platform === 'win32';
 const OLD_SNAPSHOT = 1704067200000;
 const FRESH_SNAPSHOT = Date.now() + 60_000;
+const CONHOST_BLOCKED_ENV = {
+  AI_QUOTA_ISOLATED_DESKTOP: '1',
+  AI_QUOTA_CONHOST_VERIFIED: '0',
+  AI_QUOTA_CONHOST_TEST_OVERRIDE: '',
+};
+const CONHOST_OUTPUT =
+  'HKEY_CURRENT_USER\\Console\\%%Startup\r\n' +
+  '    delegationconsole\treg_sz\t' + CONHOST_DELEGATION_GUID.toLowerCase() + '\r\n' +
+  '    DelegationTerminal    REG_SZ    ' + CONHOST_DELEGATION_GUID + '  \r\n';
 
 function makeCodexCache(snapshotAt = OLD_SNAPSHOT) {
   return {
@@ -89,7 +102,7 @@ async function listProbeArtifacts(dir) {
     return [];
   }
   return entries.filter(
-    (n) => /^agy-conpty-.*\.dll$/i.test(n) || /^tmp-capture-/.test(n),
+    (n) => /\.dll$/i.test(n) || /^tmp-capture-/.test(n),
   );
 }
 
@@ -379,10 +392,96 @@ test(
   },
 );
 
-test(
-  'server non-isolated Windows keeps cache and creates no probe artifacts',
-  { skip: !isWin },
-  async () => {
+test('parseConHostRegQuery requires both exact REG_SZ delegation values', () => {
+  assert.equal(parseConHostRegQuery(CONHOST_OUTPUT), true);
+  for (const output of [
+    null,
+    '',
+    CONHOST_OUTPUT.replace(/^.*DelegationTerminal.*$/im, ''),
+    CONHOST_OUTPUT.replace(CONHOST_DELEGATION_GUID, '{E12CFF52-A866-4C77-9A90-F570A7AA2C6B}'),
+    CONHOST_OUTPUT.replace('REG_SZ', 'REG_EXPAND_SZ'),
+    CONHOST_OUTPUT + '    DelegationTerminal    REG_SZ    invalid\r\n',
+  ]) {
+    assert.equal(parseConHostRegQuery(output), false);
+  }
+});
+
+test('Windows ConHost recheck fails closed on registry drift or query failure', { skip: !isWin }, async () => {
+  assert.equal(checkWindowsConHostDelegationFromAntigravity, checkWindowsConHostDelegation);
+  let stdout = CONHOST_OUTPUT;
+  const queryFn = async (exe, args, options) => {
+    assert.equal(exe, 'reg.exe');
+    assert.deepEqual(args, ['query', 'HKCU\\Console\\%%Startup']);
+    assert.deepEqual(options, { windowsHide: true, timeout: 2000 });
+    return { stdout };
+  };
+  const env = { AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_VERIFIED: '1' };
+  assert.deepEqual(await checkWindowsConHostDelegation({ env, queryFn }), { ok: true });
+  stdout = '';
+  const drift = await checkWindowsConHostDelegation({ env, queryFn, force: true });
+  assert.equal(drift.ok, false);
+  assert.match(drift.error, /Windows Console Host/);
+  const failure = await checkWindowsConHostDelegation({
+    env, queryFn: () => { throw new Error('query failed'); },
+  });
+  assert.deepEqual(failure, drift);
+});
+
+test('ConHost denial blocks isolated Windows probes and preserves caches', { skip: !isWin }, async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-conhost-'));
+  try {
+    const dataDir = path.join(tmp, 'data');
+    const marker = path.join(tmp, 'probe-invoked.txt');
+    const binary = { exe: path.join(tmp, 'fake-probe.cmd'), isCmd: true };
+    await fs.writeFile(binary.exe, '@echo off\r\necho invoked> "' + marker + '"\r\n');
+    const env = CONHOST_BLOCKED_ENV;
+    const live = await fetchLiveCodexRateLimits({ binary, proxy: {}, timeoutMs: 3000, env });
+    assert.equal(live.ok, false);
+    assert.match(live.error, /Windows Console Host/);
+    await assert.rejects(fs.access(marker), { code: 'ENOENT' });
+
+    const unavailable = await syncOfficialAntigravityQuota(tmp, env);
+    assert.equal(unavailable.status, 'unavailable');
+    assert.match(unavailable.error, /Windows Console Host/);
+    for (const force of [false, true]) {
+      const noCache = await getAntigravityStatus({}, force, tmp, 300, undefined, 20, env);
+      assert.equal(noCache.officialStatus, 'unavailable');
+      assert.match(noCache.officialError, /Windows Console Host/);
+    }
+    await assert.rejects(fs.access(dataDir), { code: 'ENOENT' });
+
+    await fs.mkdir(dataDir);
+    const codexFile = path.join(dataDir, 'codex-quota.json');
+    const agyFile = path.join(dataDir, 'antigravity-quota.json');
+    const codexText = JSON.stringify(makeCodexCache(FRESH_SNAPSHOT));
+    const agySnapshot = { ...makeAgyCache(), error: null };
+    const agyText = JSON.stringify(agySnapshot);
+    await fs.writeFile(codexFile, codexText);
+    await fs.writeFile(agyFile, agyText);
+    assert.deepEqual(await syncOfficialAntigravityQuota(tmp, env), agySnapshot);
+
+    for (const force of [false, true]) {
+      const codex = await getCodexStatus({}, force, tmp, env);
+      assert.equal(codex.snapshotAt, FRESH_SNAPSHOT);
+      assert.match(codex.liveError, /Windows Console Host/);
+      const agy = await getAntigravityStatus({}, force, tmp, 300, undefined, 20, env);
+      assert.equal(agy.officialStatus, 'ok');
+      assert.equal(agy.officialSnapshotAt, OLD_SNAPSHOT);
+      assert.equal(agy.officialError, null);
+    }
+    assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
+    assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
+    assert.deepEqual(await listProbeArtifacts(dataDir), []);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+for (const [label, env] of [
+  ['non-isolated', { AI_QUOTA_ISOLATED_DESKTOP: '0' }],
+  ['without ConHost', CONHOST_BLOCKED_ENV],
+]) {
+  test('Windows HTTP routes keep caches and create no probe artifacts ' + label, { skip: !isWin }, async () => {
     const { tmpApp, dataDir } = await prepareTempServer();
     let child;
     try {
@@ -393,7 +492,7 @@ test(
       await fs.writeFile(codexFile, codexText, 'utf8');
       await fs.writeFile(agyFile, agyText, 'utf8');
 
-      const started = await startServer(tmpApp, { AI_QUOTA_ISOLATED_DESKTOP: '0' });
+      const started = await startServer(tmpApp, env);
       child = started.child;
       const { baseUrl } = started;
 
@@ -403,31 +502,41 @@ test(
       assert.equal(healthBody.ok, true);
       assert.equal(healthBody.app, 'ai-quota-monitor');
 
-      const statusRes = await fetch(`${baseUrl}/api/status`);
-      assert.equal(statusRes.status, 200);
-      const statusJson = await statusRes.json();
-      assert.equal(statusJson.antigravity.officialSnapshotAt, OLD_SNAPSHOT);
-      assert.equal(statusJson.codex.snapshotAt, FRESH_SNAPSHOT);
-      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
-      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
+      for (const [method, route] of [
+        ['GET', '/api/status'], ['POST', '/api/refresh'], ['POST', '/api/antigravity/sync-official'],
+      ]) {
+        const response = await fetch(baseUrl + route, { method });
+        assert.equal(response.status, 200);
+        const status = await response.json();
+        assert.equal(status.antigravity.officialStatus, 'ok');
+        assert.equal(status.antigravity.officialSnapshotAt, OLD_SNAPSHOT);
+        assert.equal(status.codex.snapshotAt, FRESH_SNAPSHOT);
+        assert.equal(status.config.autoConfigureConHost, true);
+        if (env === CONHOST_BLOCKED_ENV) assert.match(status.codex.liveError, /Windows Console Host/);
+        assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
+        assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
+      }
 
-      const refreshRes = await fetch(`${baseUrl}/api/refresh`, { method: 'POST' });
-      assert.equal(refreshRes.status, 200);
-      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
-      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
-
-      const syncRes = await fetch(`${baseUrl}/api/antigravity/sync-official`, { method: 'POST' });
-      assert.equal(syncRes.status, 200);
-      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
-      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
-
+      if (env === CONHOST_BLOCKED_ENV) {
+        for (const [value, expected] of [['false', true], [false, false]]) {
+          const response = await fetch(baseUrl + '/api/config', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ autoConfigureConHost: value }),
+          });
+          assert.equal(response.status, 200);
+          assert.equal((await response.json()).config.autoConfigureConHost, expected);
+          const stored = JSON.parse(await fs.readFile(path.join(tmpApp, 'config.json'), 'utf8'));
+          assert.equal(stored.autoConfigureConHost ?? true, expected);
+        }
+      }
       assert.deepEqual(await listProbeArtifacts(dataDir), []);
     } finally {
       if (child) await killChild(child);
       await fs.rm(tmpApp, { recursive: true, force: true, maxRetries: 3 });
     }
-  },
-);
+  });
+}
 
 test(
   'server isolated Windows /api/window/pin returns pinned=false',
@@ -448,7 +557,9 @@ test(
         'utf8',
       );
 
-      const started = await startServer(tmpApp, { AI_QUOTA_ISOLATED_DESKTOP: '1' });
+      const started = await startServer(tmpApp, {
+        AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_TEST_OVERRIDE: 'allow',
+      });
       child = started.child;
       const { baseUrl } = started;
 

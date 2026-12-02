@@ -53,6 +53,7 @@ function loadConfig() {
       Number.isFinite(saved?.pillX) && Number.isFinite(saved?.pillY)) {
     merged.pillDockEdge = 'none';
   }
+  merged.autoConfigureConHost = typeof merged.autoConfigureConHost === 'boolean' ? merged.autoConfigureConHost : true;
   merged.pillAutoHide = typeof merged.pillAutoHide === 'boolean' ? merged.pillAutoHide : true;
   merged.pillDockEdge = VALID_DOCK_EDGES.has(merged.pillDockEdge) ? merged.pillDockEdge : 'top';
   return merged;
@@ -80,6 +81,7 @@ async function publicConfig(current) {
   } = current.antigravity;
   return {
     port,
+    autoConfigureConHost: current.autoConfigureConHost,
     hasDeepseekApiKey: Boolean(key),
     deepseekKeySource: keySource,
     deepseekApiKeyHint: key && hint.includes(key) ? '' : hint,
@@ -166,6 +168,7 @@ async function updateConfig(body) {
 
   if (body.uiMode === 'flyout' || body.uiMode === 'pill') next.uiMode = body.uiMode;
   if (typeof body.flyoutPinned === 'boolean') next.flyoutPinned = body.flyoutPinned;
+  if (typeof body.autoConfigureConHost === 'boolean') next.autoConfigureConHost = body.autoConfigureConHost;
   if (typeof body.pillAutoHide === 'boolean') next.pillAutoHide = body.pillAutoHide;
   if (typeof body.pillDockEdge === 'string' && VALID_DOCK_EDGES.has(body.pillDockEdge)) {
     next.pillDockEdge = body.pillDockEdge;
