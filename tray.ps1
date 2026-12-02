@@ -46,8 +46,9 @@ function Test-ConsolePolicyConflict {
                 $names = $key.GetValueNames()
                 foreach ($name in $script:DelegationNames) {
                     if ($names -notcontains $name) { continue }
+                    $kind = $key.GetValueKind($name).ToString()
                     $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                    if ($value -isnot [string] -or $value -ine $script:ConHostGuid) {
+                    if ($kind -ne 'String' -or $value -isnot [string] -or $value -ine $script:ConHostGuid) {
                         return @{ HasConflict = $true; Reason = "$($key.Name)\$name selects another default terminal." }
                     }
                 }
@@ -60,11 +61,11 @@ function Test-ConsolePolicyConflict {
 }
 
 function Write-AtomicConsoleJson($Value, [string]$Path, [switch]$Replace) {
-    $temporary = $Path + '.tmp'
+    $temporary = '{0}.{1}.{2}.tmp' -f $Path, $PID, [Guid]::NewGuid().ToString('N')
     $bytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Value -Depth 100))
-    $stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew,
-        [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
     try {
+        $stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew,
+            [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         try { $stream.Write($bytes, 0, $bytes.Length) }
         finally { $stream.Dispose() }
 
@@ -74,7 +75,9 @@ function Write-AtomicConsoleJson($Value, [string]$Path, [switch]$Replace) {
             [System.IO.File]::Move($temporary, $Path)
         }
     } catch {
-        [System.IO.File]::Delete($temporary)
+        if ([System.IO.File]::Exists($temporary)) {
+            [System.IO.File]::Delete($temporary)
+        }
         throw
     }
 }
@@ -203,11 +206,86 @@ function Ensure-ConHostDelegation {
     }
 }
 
+function Get-TrayStartupConfig([string]$RootDir = $PSScriptRoot) {
+    $cfgPort = 18765
+    $portRead = $false
+    $cfgAutoConHost = $true
+    foreach ($name in 'config.json', 'config.example.json') {
+        $file = Join-Path $RootDir $name
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        try {
+            $settings = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
+            $value = $settings.port
+            if (-not $portRead -and ($value -is [int] -or $value -is [long] -or $value -is [double]) -and
+                $value -ge 1 -and $value -le 65535 -and $value -eq [Math]::Truncate($value)) {
+                $cfgPort = [int]$value
+            }
+            if ($settings.PSObject.Properties['autoConfigureConHost']) {
+                if ($settings.autoConfigureConHost -is [bool]) { $cfgAutoConHost = $settings.autoConfigureConHost }
+                break
+            }
+        } catch { }
+        $portRead = $true
+    }
+    return @{ Port = $cfgPort; AutoConfigureConHost = $cfgAutoConHost; BaseUrl = "http://127.0.0.1:$cfgPort" }
+}
+
+function Disable-AutoConHostConfig {
+    param(
+        [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.json'),
+        [string]$BaseUrl = '',
+        [string]$ExpectedRoot = $PSScriptRoot,
+        [switch]$SkipLiveServer
+    )
+    if (-not $SkipLiveServer -and -not [string]::IsNullOrWhiteSpace($BaseUrl)) {
+        $health = $null
+        try {
+            $health = Invoke-RestMethod -Uri "$BaseUrl/api/health" -TimeoutSec 1 -MaximumRedirection 0
+        } catch {
+            $health = $null
+        }
+        $matchesApp = $health -and ($health.ok -is [bool]) -and $health.ok -and
+            ($health.app -is [string]) -and ($health.app -ceq 'ai-quota-monitor') -and
+            ($health.appRoot -is [string]) -and [string]::Equals($health.appRoot, $ExpectedRoot, [StringComparison]::OrdinalIgnoreCase)
+        if ($matchesApp) {
+            try {
+                $resp = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/config" `
+                    -ContentType 'application/json; charset=utf-8' `
+                    -Body '{"autoConfigureConHost":false}' `
+                    -TimeoutSec 3 -MaximumRedirection 0
+                if (-not $resp -or -not $resp.config -or $resp.config.autoConfigureConHost -ne $false) {
+                    throw 'Running server did not confirm autoConfigureConHost=false.'
+                }
+                return
+            } catch {
+                throw ("Failed to persist autoConfigureConHost=false through running server: " + $_.Exception.Message)
+            }
+        }
+    }
+
+    [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ConfigPath)))
+    if ([System.IO.File]::Exists($ConfigPath)) {
+        try {
+            $settings = [System.IO.File]::ReadAllText($ConfigPath) | ConvertFrom-Json
+            if ($settings -isnot [pscustomobject]) { throw 'Expected a JSON object.' }
+            $settings | Add-Member -NotePropertyName autoConfigureConHost -NotePropertyValue $false -Force
+            Write-AtomicConsoleJson $settings $ConfigPath -Replace
+        } catch {
+            throw 'Unable to disable automatic Windows Console Host configuration in config.json.'
+        }
+    } else {
+        Write-AtomicConsoleJson @{ autoConfigureConHost = $false } $ConfigPath
+    }
+}
+
 function Restore-ConHostDelegation {
     param(
         [string]$SubKeyPath = 'Console\%%Startup',
         [string]$BackupPath = (Join-Path $PSScriptRoot 'data\console-delegation-backup.json'),
         [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.json'),
+        [string]$BaseUrl = '',
+        [string]$ExpectedRoot = $PSScriptRoot,
+        [switch]$SkipLiveServer,
         [switch]$SkipMachineCheck
     )
     $changed = $false
@@ -215,6 +293,7 @@ function Restore-ConHostDelegation {
     try {
         $backup = Read-ConsoleDelegationBackup $BackupPath -SkipMachineCheck:$SkipMachineCheck
         $state = Get-ConsoleDelegationState $SubKeyPath
+        Disable-AutoConHostConfig -ConfigPath $ConfigPath -BaseUrl $BaseUrl -ExpectedRoot $ExpectedRoot -SkipLiveServer:$SkipLiveServer
         $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SubKeyPath, $true)
         try {
             foreach ($name in $script:DelegationNames) {
@@ -230,16 +309,6 @@ function Restore-ConHostDelegation {
         } finally {
             if ($key) { $key.Dispose() }
         }
-        if ([System.IO.File]::Exists($ConfigPath)) {
-            try {
-                $settings = [System.IO.File]::ReadAllText($ConfigPath) | ConvertFrom-Json
-                if ($settings -isnot [pscustomobject]) { throw 'Expected a JSON object.' }
-                $settings | Add-Member -NotePropertyName autoConfigureConHost -NotePropertyValue $false -Force
-                Write-AtomicConsoleJson $settings $ConfigPath -Replace
-            } catch {
-                throw 'Unable to disable automatic Windows Console Host configuration in config.json.'
-            }
-        }
         $status = if ($conflicts.Count) { 'conflict' } else { 'restored' }
         return @{ Ok = $true; Changed = $changed; Status = $status; Conflicts = $conflicts }
     } catch {
@@ -247,8 +316,10 @@ function Restore-ConHostDelegation {
     }
 }
 
+$script:StartupConfig = Get-TrayStartupConfig
+
 if ($RestoreDefaultTerminal) {
-    $result = Restore-ConHostDelegation | ConvertTo-Json -Compress
+    $result = Restore-ConHostDelegation -BaseUrl $script:StartupConfig.BaseUrl | ConvertTo-Json -Compress
     Write-TrayLog "Console delegation restore: $result"
     Write-Output $result
     return
@@ -468,27 +539,9 @@ public static class QuotaServerLauncher {
 
 . (Join-Path $PSScriptRoot 'wpf-ui.ps1')
 
-$port = 18765
-$portRead = $false
-$autoConfigureConHost = $true
-foreach ($name in 'config.json', 'config.example.json') {
-    $file = Join-Path $PSScriptRoot $name
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-    try {
-        $settings = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-        $value = $settings.port
-        if (-not $portRead -and ($value -is [int] -or $value -is [long] -or $value -is [double]) -and
-            $value -ge 1 -and $value -le 65535 -and $value -eq [Math]::Truncate($value)) {
-            $port = [int]$value
-        }
-        if ($settings.PSObject.Properties['autoConfigureConHost']) {
-            if ($settings.autoConfigureConHost -is [bool]) { $autoConfigureConHost = $settings.autoConfigureConHost }
-            break
-        }
-    } catch { }
-    $portRead = $true
-}
-$baseUrl = "http://127.0.0.1:$port"
+$port = $script:StartupConfig.Port
+$autoConfigureConHost = $script:StartupConfig.AutoConfigureConHost
+$baseUrl = $script:StartupConfig.BaseUrl
 $startupShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\AI Quota Monitor.lnk'
 $script:InstanceToken = [Guid]::NewGuid().ToString('N')
 $script:IsolatedServer = $null

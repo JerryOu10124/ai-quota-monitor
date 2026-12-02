@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 
 import {
   CONHOST_DELEGATION_GUID,
+  CONSOLE_POLICY_KEYS,
   checkWindowsConHostDelegation,
+  hasConHostPolicyConflict,
   parseConHostRegQuery,
   isWindowsCliProbeAllowed,
   fetchLiveCodexRateLimits,
@@ -406,18 +408,59 @@ test('parseConHostRegQuery requires both exact REG_SZ delegation values', () => 
   }
 });
 
-test('Windows ConHost recheck fails closed on registry drift or query failure', { skip: !isWin }, async () => {
+test('hasConHostPolicyConflict flags non-ConHost policy values and non-REG_SZ kinds', () => {
+  assert.equal(hasConHostPolicyConflict(''), false);
+  assert.equal(hasConHostPolicyConflict('    OtherSetting    REG_SZ    1\r\n'), false);
+  assert.equal(hasConHostPolicyConflict(CONHOST_OUTPUT), false);
+  assert.equal(
+    hasConHostPolicyConflict('    DelegationConsole    REG_SZ    ' + CONHOST_DELEGATION_GUID + '\r\n'),
+    false,
+  );
+  assert.equal(
+    hasConHostPolicyConflict('    DelegationTerminal    REG_SZ    {E12CFF52-A866-4C77-9A90-F570A7AA2C6B}\r\n'),
+    true,
+  );
+  assert.equal(
+    hasConHostPolicyConflict('    DelegationConsole    REG_EXPAND_SZ    ' + CONHOST_DELEGATION_GUID + '\r\n'),
+    true,
+  );
+});
+
+test('Windows ConHost recheck fails closed on registry drift, policy conflict, or query failure', { skip: !isWin }, async () => {
   assert.equal(checkWindowsConHostDelegationFromAntigravity, checkWindowsConHostDelegation);
-  let stdout = CONHOST_OUTPUT;
+  let startupStdout = CONHOST_OUTPUT;
+  const policyReplies = new Map();
+  const makeMissingErr = () => Object.assign(new Error('missing'), { code: 1 });
   const queryFn = async (exe, args, options) => {
     assert.equal(exe, 'reg.exe');
-    assert.deepEqual(args, ['query', 'HKCU\\Console\\%%Startup']);
     assert.deepEqual(options, { windowsHide: true, timeout: 2000 });
-    return { stdout };
+    const key = args[1];
+    if (key === 'HKCU\\Console\\%%Startup') return { stdout: startupStdout };
+    if (CONSOLE_POLICY_KEYS.includes(key)) {
+      const reply = policyReplies.get(key);
+      if (reply instanceof Error) throw reply;
+      if (typeof reply === 'string') return { stdout: reply };
+      throw makeMissingErr();
+    }
+    throw new Error(`unexpected key: ${key}`);
   };
   const env = { AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_VERIFIED: '1' };
   assert.deepEqual(await checkWindowsConHostDelegation({ env, queryFn }), { ok: true });
-  stdout = '';
+
+  policyReplies.set(CONSOLE_POLICY_KEYS[0], '    DelegationTerminal    REG_SZ    {E12CFF52-A866-4C77-9A90-F570A7AA2C6B}\r\n');
+  const policyConflict = await checkWindowsConHostDelegation({ env, queryFn, force: true });
+  assert.equal(policyConflict.ok, false);
+  assert.match(policyConflict.error, /Windows Console policy/);
+
+  policyReplies.set(CONSOLE_POLICY_KEYS[0], '    DelegationConsole    REG_SZ    ' + CONHOST_DELEGATION_GUID + '\r\n');
+  assert.deepEqual(await checkWindowsConHostDelegation({ env, queryFn, force: true }), { ok: true });
+
+  policyReplies.set(CONSOLE_POLICY_KEYS[1], Object.assign(new Error('Access is denied.'), { code: 1, stderr: 'ERROR: Access is denied.' }));
+  const deniedPolicy = await checkWindowsConHostDelegation({ env, queryFn, force: true });
+  assert.equal(deniedPolicy.ok, false);
+
+  policyReplies.clear();
+  startupStdout = '';
   const drift = await checkWindowsConHostDelegation({ env, queryFn, force: true });
   assert.equal(drift.ok, false);
   assert.match(drift.error, /Windows Console Host/);
