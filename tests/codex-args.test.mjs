@@ -117,7 +117,8 @@ test('buildAppServerSpawn preserves exe and cmd invocation shapes', () => {
 test('fetchLiveCodexRateLimits prefers --disable plugins on modern binaries', async () => {
   await withTemp(async root => {
     const shim = await createCodexShim(root, 'modern', 'modern');
-    const res = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000 });
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
+    const res = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(res.ok, true);
     assert.equal(res.snapshot.primary.remainingPercent, 88);
     assert.deepEqual(await shim.readCalls(), [['app-server', '--disable', 'plugins']]);
@@ -127,15 +128,16 @@ test('fetchLiveCodexRateLimits prefers --disable plugins on modern binaries', as
 test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mtime, and re-probes after upgrade', async () => {
   await withTemp(async root => {
     const shim = await createCodexShim(root, 'legacy', 'legacy_reject');
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
 
-    const first = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000 });
+    const first = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(first.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
       ['app-server'],
     ]);
 
-    const second = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000 });
+    const second = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(second.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
@@ -149,7 +151,7 @@ test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mt
     const bumped = new Date(stat.mtimeMs + 5000);
     await fs.utimes(shim.binary.exe, bumped, bumped);
 
-    const third = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000 });
+    const third = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(third.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
@@ -162,13 +164,14 @@ test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mt
 
 test('fetchLiveCodexRateLimits does not retry generic errors and handles early exit without EPIPE', async () => {
   await withTemp(async root => {
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
     const generic = await createCodexShim(root, 'generic', 'generic_fail');
-    const genericRes = await fetchLiveCodexRateLimits({ binary: generic.binary, proxy: {}, timeoutMs: 5000 });
+    const genericRes = await fetchLiveCodexRateLimits({ binary: generic.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(genericRes.ok, false);
     assert.deepEqual(await generic.readCalls(), [['app-server', '--disable', 'plugins']]);
 
     const early = await createCodexShim(root, 'early', 'early_exit');
-    const earlyRes = await fetchLiveCodexRateLimits({ binary: early.binary, proxy: {}, timeoutMs: 5000 });
+    const earlyRes = await fetchLiveCodexRateLimits({ binary: early.binary, proxy: {}, timeoutMs: 5000, env });
     assert.equal(earlyRes.ok, false);
   });
 });

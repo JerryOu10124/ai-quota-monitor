@@ -7,7 +7,6 @@ import { fileURLToPath } from 'node:url';
 import { getCodexStatus } from './lib/codex.mjs';
 import { getAntigravityStatus, syncOfficialAntigravityQuota } from './lib/antigravity.mjs';
 import { resolveDeepseekKey, getDeepseekStatus, invalidateDeepseekCache } from './lib/deepseek.mjs';
-import { setWindowTopmost } from './lib/window.mjs';
 
 const APP_ROOT = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_FILE = path.join(APP_ROOT, 'config.json');
@@ -223,7 +222,11 @@ async function route(request, response) {
       return json(response, 200, await updateConfig(await readBody(request)));
     case 'POST /api/window/pin': {
       const body = await readBody(request);
+      if (process.platform === 'win32' && process.env.AI_QUOTA_ISOLATED_DESKTOP === '1') {
+        return json(response, 200, { ok: true, pinned: false, foundWindow: false });
+      }
       const pinRequest = pendingPin.then(async () => {
+        const { setWindowTopmost } = await import('./lib/window.mjs');
         const next = typeof body.pinned === 'boolean' ? body.pinned : !pinned;
         const result = await setWindowTopmost('AI Quota Monitor', next);
         pinned = next;

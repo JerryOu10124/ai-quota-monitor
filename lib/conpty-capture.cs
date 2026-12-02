@@ -53,6 +53,7 @@ public static class AgyConPty {
     static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr thread);
     [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateJobObject(IntPtr job, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr hProcess, uint exitCode);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr hObject);
 
@@ -61,7 +62,6 @@ public static class AgyConPty {
         const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
         const uint CREATE_NO_WINDOW = 0x08000000;
         const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
-        const uint WAIT_TIMEOUT = 258;
         const int STARTF_USESHOWWINDOW = 0x00000001;
         const short SW_HIDE = 0;
         var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf(typeof(SECURITY_ATTRIBUTES)), bInheritHandle = false };
@@ -114,6 +114,7 @@ public static class AgyConPty {
 
             var si = new STARTUPINFOEX();
             si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+            // A null lpDesktop inherits the capture helper's server desktop.
             si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
             si.StartupInfo.wShowWindow = SW_HIDE;
             si.lpAttributeList = attrList;
@@ -124,7 +125,13 @@ public static class AgyConPty {
                     IntPtr.Zero, workDir, ref si, out pi)) {
                 return "PROC_ERR:" + Marshal.GetLastWin32Error();
             }
-            if (!AssignProcessToJobObject(hJob, pi.hProcess)) return "JOB_ERR:" + Marshal.GetLastWin32Error();
+            if (!AssignProcessToJobObject(hJob, pi.hProcess)) {
+                int error = Marshal.GetLastWin32Error();
+                if (!TerminateProcess(pi.hProcess, 0)) {
+                    return "JOB_ERR:" + error + "; TerminateProcess:" + Marshal.GetLastWin32Error();
+                }
+                return "JOB_ERR:" + error;
+            }
             if (ResumeThread(pi.hThread) == uint.MaxValue) return "PROC_ERR:" + Marshal.GetLastWin32Error();
 
             int elapsed = 0;
@@ -137,11 +144,12 @@ public static class AgyConPty {
             }
             return File.Exists(captureFile) ? "OK" : "TIMEOUT";
         } finally {
-            if (pi.hProcess != IntPtr.Zero && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT) {
-                TerminateProcess(pi.hProcess, 0);
+            if (hJob != IntPtr.Zero) TerminateJobObject(hJob, 0);
+            if (pi.hProcess != IntPtr.Zero) {
+                WaitForSingleObject(pi.hProcess, 1500);
+                CloseHandle(pi.hProcess);
             }
             if (hJob != IntPtr.Zero) CloseHandle(hJob);
-            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
             if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
             if (attrInitialized) DeleteProcThreadAttributeList(attrList);
             if (attrList != IntPtr.Zero) Marshal.FreeHGlobal(attrList);
