@@ -9,11 +9,206 @@ Add-Type -AssemblyName System.Drawing
 Add-Type -AssemblyName System.Net.Http
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
 
 public static class QuotaTrayWin32 {
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+}
+
+public static class QuotaServerLauncher {
+    const uint DESKTOP_ALL = 0x000F01FF;
+    const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    const uint CREATE_SUSPENDED = 0x00000004;
+    const uint EXTENDED_STARTUPINFO_PRESENT = 0x00080000;
+    const uint CREATE_NO_WINDOW = 0x08000000;
+    const uint CREATE_UNICODE_ENVIRONMENT = 0x00000400;
+    const int STARTF_USESHOWWINDOW = 0x00000001;
+    const short SW_HIDE = 0;
+    const uint WAIT_TIMEOUT = 258;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFO {
+        public int cb;
+        public string lpReserved, lpDesktop, lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFOEX {
+        public STARTUPINFO StartupInfo;
+        public IntPtr lpAttributeList;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct JOBOBJECT_BASIC_LIMIT_INFORMATION {
+        public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass, SchedulingClass;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS {
+        public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount;
+        public ulong ReadTransferCount, WriteTransferCount, OtherTransferCount;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
+    }
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern IntPtr CreateDesktopW(string name, IntPtr device, IntPtr mode, uint flags, uint access, IntPtr attributes);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool CloseDesktop(IntPtr desktop);
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)] static extern IntPtr GetEnvironmentStringsW();
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)] static extern bool FreeEnvironmentStringsW(IntPtr environment);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION info, int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateJobObject(IntPtr job, uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, ExactSpelling = true)]
+    static extern bool CreateProcessW(string app, StringBuilder cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFOEX si, out PROCESS_INFORMATION pi);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr thread);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint exitCode);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
+
+    public sealed class LaunchResult {
+        public bool Success;
+        public string Error, DesktopName;
+        public int ProcessId;
+        public IntPtr ProcessHandle, JobHandle, DesktopHandle;
+    }
+    public sealed class CleanupResult {
+        public bool Success;
+        public string Error;
+        public int DesktopError;
+    }
+
+    static Win32Exception LastError(string operation) {
+        int code = Marshal.GetLastWin32Error();
+        return new Win32Exception(code, operation + ": " + code);
+    }
+
+    static IntPtr BuildEnvironment(string token) {
+        var entries = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        IntPtr environment = GetEnvironmentStringsW();
+        if (environment == IntPtr.Zero) throw LastError("GetEnvironmentStringsW");
+        try {
+            for (IntPtr current = environment; ; ) {
+                string entry = Marshal.PtrToStringUni(current);
+                if (entry.Length == 0) break;
+                int separator = entry.IndexOf('=', 1);
+                if (separator >= 0) entries[entry.Substring(0, separator)] = entry.Substring(separator + 1);
+                current = IntPtr.Add(current, (entry.Length + 1) * sizeof(char));
+            }
+        } finally {
+            FreeEnvironmentStringsW(environment);
+        }
+        entries["AI_QUOTA_INSTANCE_TOKEN"] = token;
+        entries["AI_QUOTA_ISOLATED_DESKTOP"] = "1";
+        var block = new StringBuilder();
+        foreach (var entry in entries) block.Append(entry.Key).Append('=').Append(entry.Value).Append('\0');
+        return Marshal.StringToHGlobalUni(block.ToString());
+    }
+
+    public static LaunchResult Start(string nodePath, string workDir, string token) {
+        var info = new LaunchResult { DesktopName = "ai-quota-hidden-" + Guid.NewGuid().ToString("N") };
+        var worker = new Thread(() => {
+            IntPtr environment = IntPtr.Zero;
+            var pi = new PROCESS_INFORMATION();
+            try {
+                info.DesktopHandle = CreateDesktopW(info.DesktopName, IntPtr.Zero, IntPtr.Zero, 0, DESKTOP_ALL, IntPtr.Zero);
+                if (info.DesktopHandle == IntPtr.Zero) throw LastError("CreateDesktopW");
+
+                info.JobHandle = CreateJobObjectW(IntPtr.Zero, null);
+                if (info.JobHandle == IntPtr.Zero) throw LastError("CreateJobObjectW");
+                var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+                limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                if (!SetInformationJobObject(info.JobHandle, 9, ref limits, Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)))) {
+                    throw LastError("SetInformationJobObject");
+                }
+
+                environment = BuildEnvironment(token);
+                var si = new STARTUPINFOEX();
+                si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
+                si.StartupInfo.lpDesktop = info.DesktopName;
+                si.StartupInfo.dwFlags = STARTF_USESHOWWINDOW;
+                si.StartupInfo.wShowWindow = SW_HIDE;
+                var cmd = new StringBuilder("\"" + nodePath + "\" server.mjs");
+                if (!CreateProcessW(nodePath, cmd, IntPtr.Zero, IntPtr.Zero, false,
+                        CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                        environment, workDir, ref si, out pi)) {
+                    throw LastError("CreateProcessW");
+                }
+                info.ProcessHandle = pi.hProcess;
+                info.ProcessId = pi.dwProcessId;
+                if (!AssignProcessToJobObject(info.JobHandle, pi.hProcess)) {
+                    var error = LastError("AssignProcessToJobObject");
+                    info.Error = error.Message;
+                    if (!TerminateProcess(pi.hProcess, 0)) info.Error += "; " + LastError("TerminateProcess").Message;
+                    return;
+                }
+                if (ResumeThread(pi.hThread) == uint.MaxValue) throw LastError("ResumeThread");
+                info.Success = true;
+            } catch (Exception error) {
+                info.Error = error.Message;
+            } finally {
+                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+                if (environment != IntPtr.Zero) Marshal.FreeHGlobal(environment);
+            }
+        });
+        worker.Start();
+        worker.Join();
+        if (!info.Success) {
+            var cleanup = Cleanup(info, 3000);
+            if (!cleanup.Success) info.Error += "; " + cleanup.Error;
+        }
+        return info;
+    }
+
+    public static bool IsRunning(LaunchResult info) {
+        return info != null && info.Success && info.JobHandle != IntPtr.Zero &&
+            info.DesktopHandle != IntPtr.Zero && info.ProcessHandle != IntPtr.Zero &&
+            WaitForSingleObject(info.ProcessHandle, 0) == WAIT_TIMEOUT;
+    }
+
+    public static CleanupResult Cleanup(LaunchResult info, uint timeoutMs) {
+        var errors = new List<string>();
+        if (info.JobHandle != IntPtr.Zero && !TerminateJobObject(info.JobHandle, 0)) {
+            errors.Add(LastError("TerminateJobObject").Message);
+        }
+        if (info.ProcessHandle != IntPtr.Zero) {
+            uint wait = WaitForSingleObject(info.ProcessHandle, timeoutMs);
+            if (wait == uint.MaxValue) errors.Add(LastError("WaitForSingleObject").Message);
+            else if (wait != 0) errors.Add("WaitForSingleObject: " + wait);
+            if (!CloseHandle(info.ProcessHandle)) errors.Add(LastError("CloseHandle(process)").Message);
+            info.ProcessHandle = IntPtr.Zero;
+        }
+        if (info.JobHandle != IntPtr.Zero) {
+            if (!CloseHandle(info.JobHandle)) errors.Add(LastError("CloseHandle(job)").Message);
+            info.JobHandle = IntPtr.Zero;
+        }
+        int desktopError = 0;
+        if (info.DesktopHandle != IntPtr.Zero) {
+            if (CloseDesktop(info.DesktopHandle)) {
+                info.DesktopHandle = IntPtr.Zero;
+            } else {
+                desktopError = Marshal.GetLastWin32Error();
+                errors.Add("CloseDesktop: " + desktopError);
+            }
+        }
+        return new CleanupResult { Success = errors.Count == 0, Error = string.Join("; ", errors), DesktopError = desktopError };
+    }
 }
 '@
 
@@ -43,7 +238,7 @@ foreach ($name in 'config.json', 'config.example.json') {
 $baseUrl = "http://127.0.0.1:$port"
 $startupShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\AI Quota Monitor.lnk'
 $script:InstanceToken = [Guid]::NewGuid().ToString('N')
-$script:SpawnedServerPid = $null
+$script:IsolatedServer = $null
 $script:ServerVerified = $false
 
 function Find-Node {
@@ -57,33 +252,44 @@ function Find-Node {
 
 function Get-HealthProbe {
     try {
-        return Invoke-RestMethod -Uri "$baseUrl/api/health" -TimeoutSec 1
+        return Invoke-RestMethod -Uri "$baseUrl/api/health" -TimeoutSec 1 -MaximumRedirection 0
     } catch {
         return $null
     }
 }
 
-function Test-OwnedServer {
-    $health = Get-HealthProbe
-    if (-not $health) { return @{ state = 'down' } }
-    if ($health.ok -ne $true -or $health.app -ne 'ai-quota-monitor' -or [int]$health.port -ne $port -or [int]$health.pid -le 0) {
-        return @{ state = 'foreign' }
-    }
-    if ($script:SpawnedServerPid) {
-        if ([int]$health.pid -eq $script:SpawnedServerPid -and $health.instanceToken -eq $script:InstanceToken) {
-            return @{ state = 'owned' }
-        }
-        return @{ state = 'foreign' }
-    }
-    # Reusing a pre-existing instance: verify appRoot and OS process identity
-    if ($health.appRoot -ne $PSScriptRoot) { return @{ state = 'foreign' } }
+function Test-ServerPortInUse {
+    $client = New-Object System.Net.Sockets.TcpClient
     try {
-        $proc = Get-CimInstance Win32_Process -Filter "ProcessId = $([int]$health.pid)" -ErrorAction SilentlyContinue
-        if ($proc -and $proc.Name -eq 'node.exe' -and $proc.CommandLine -like '*server.mjs*') {
-            return @{ state = 'owned' }
-        }
-    } catch { }
-    return @{ state = 'foreign' }
+        return $client.ConnectAsync('127.0.0.1', $port).Wait(1000)
+    } catch {
+        return $false
+    } finally {
+        $client.Dispose()
+    }
+}
+
+function Test-OwnedServer {
+    if (-not [QuotaServerLauncher]::IsRunning($script:IsolatedServer)) { return $false }
+    $health = Get-HealthProbe
+    return ($health.ok -is [bool] -and $health.ok -and
+        $health.app -is [string] -and $health.app -ceq 'ai-quota-monitor' -and
+        ($health.port -is [int] -or $health.port -is [long]) -and $health.port -eq $port -and
+        ($health.pid -is [int] -or $health.pid -is [long]) -and $health.pid -eq $script:IsolatedServer.ProcessId -and
+        $health.instanceToken -is [string] -and [string]::Equals($health.instanceToken, $script:InstanceToken, [StringComparison]::Ordinal) -and
+        $health.appRoot -is [string] -and [string]::Equals($health.appRoot, $PSScriptRoot, [StringComparison]::OrdinalIgnoreCase) -and
+        [QuotaServerLauncher]::IsRunning($script:IsolatedServer))
+}
+
+function Stop-IsolatedServer {
+    if (-not $script:IsolatedServer) { return }
+    try {
+        $cleanup = [QuotaServerLauncher]::Cleanup($script:IsolatedServer, 3000)
+        if (-not $cleanup.Success) { Write-TrayLog ("Isolated server cleanup failed: " + $cleanup.Error) }
+        if ($script:IsolatedServer.DesktopHandle -eq [IntPtr]::Zero) { $script:IsolatedServer = $null }
+    } catch {
+        Write-TrayLog ("Isolated server cleanup failed: " + $_.Exception.Message)
+    }
 }
 
 function Set-StartupShortcut([bool]$Enable) {
@@ -624,7 +830,6 @@ if (-not $created) {
 }
 
 $showEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\AIQuotaMonitorShowEvent')
-$serverProcess = $null
 $script:NotifyIcon = $null
 $script:Icons = @{}
 $script:LastNotice = @{}
@@ -651,39 +856,36 @@ $script:PillAutoHideItem = $null
 $script:TrayAutoHideItem = $null
 
 try {
-    $probe = Test-OwnedServer
-    if ($probe.state -eq 'owned') {
-        $script:ServerVerified = $true
-    } elseif ($probe.state -eq 'foreign') {
-        Write-TrayLog "Port $port is occupied by an unrecognized process; aborting startup."
-        [System.Windows.MessageBox]::Show("本地端口 $port 已被其他程序占用，AI Quota Monitor 无法安全启动。", 'AI Quota Monitor') | Out-Null
-        return
+    if (Test-ServerPortInUse) {
+        Write-TrayLog "Port $port is already occupied. The isolated server was not started."
+        if ($OpenWindow) {
+            [System.Windows.MessageBox]::Show("本地端口 $port 已被其他程序占用，AI Quota Monitor 将保持离线。", 'AI Quota Monitor') | Out-Null
+        }
     } else {
-        $start = New-Object System.Diagnostics.ProcessStartInfo
-        $start.FileName = Find-Node
-        $start.Arguments = 'server.mjs'
-        $start.WorkingDirectory = $PSScriptRoot
-        $start.UseShellExecute = $false
-        $start.CreateNoWindow = $true
-        $start.EnvironmentVariables['AI_QUOTA_INSTANCE_TOKEN'] = $script:InstanceToken
-        $serverProcess = [System.Diagnostics.Process]::Start($start)
-        $script:SpawnedServerPid = $serverProcess.Id
-        $deadline = [DateTime]::UtcNow.AddSeconds(6)
-        do {
-            $p2 = Test-OwnedServer
-            if ($p2.state -eq 'owned') {
-                $script:ServerVerified = $true
-                break
+        try {
+            $script:IsolatedServer = [QuotaServerLauncher]::Start((Find-Node), $PSScriptRoot, $script:InstanceToken)
+            if ($script:IsolatedServer.Success) {
+                $deadline = [DateTime]::UtcNow.AddSeconds(6)
+                do {
+                    if (Test-OwnedServer) {
+                        $script:ServerVerified = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 150
+                } while ([DateTime]::UtcNow -lt $deadline -and [QuotaServerLauncher]::IsRunning($script:IsolatedServer))
+                if (-not $script:ServerVerified) {
+                    Write-TrayLog "Isolated server failed ownership verification on port $port."
+                }
+            } else {
+                Write-TrayLog ("Isolated server failed to start: " + $script:IsolatedServer.Error)
             }
-            Start-Sleep -Milliseconds 150
-        } while ([DateTime]::UtcNow -lt $deadline)
+        } catch {
+            Write-TrayLog ("Isolated server startup failed: " + $_.Exception.Message)
+        }
     }
 
-    if (-not $script:ServerVerified) {
-        Write-TrayLog "Server failed ownership verification within 6s on port $port."
-        [System.Windows.MessageBox]::Show("本地数据服务未能在 6 秒内就绪或校验未通过（端口 $port）。", 'AI Quota Monitor') | Out-Null
-        return
-    }
+    $script:IsOffline = -not $script:ServerVerified
+    if ($script:IsOffline) { Stop-IsolatedServer }
 
     $app = New-Object System.Windows.Application
     $app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
@@ -852,7 +1054,12 @@ try {
     $trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
     $script:NotifyIcon = New-Object System.Windows.Forms.NotifyIcon
     $script:NotifyIcon.ContextMenuStrip = $trayMenu
-    Set-TrayState 'amber' 'AI Quota Monitor · 启动中'
+    if ($script:IsOffline) {
+        Set-TrayState 'red' 'AI Quota Monitor · 服务离线'
+        Update-WpfOffline $script:FlyoutWin $script:PillWin
+    } else {
+        Set-TrayState 'amber' 'AI Quota Monitor · 启动中'
+    }
     $script:NotifyIcon.Visible = $true
 
     $trayMenu.Items.Add('打开 / 隐藏详情面板').add_Click({ Show-FlyoutWindow -Toggle })
@@ -937,6 +1144,7 @@ try {
     Write-TrayLog ("Fatal tray error: " + $_.Exception.ToString())
 } finally {
     $script:IsExiting = $true
+    Stop-IsolatedServer
     Stop-PillHideTimer
     if ($fastTimer) { $fastTimer.Stop() }
     if ($pollTimer) { $pollTimer.Stop() }
@@ -949,14 +1157,6 @@ try {
     }
     if ($trayMenu) { $trayMenu.Dispose() }
     foreach ($icon in $script:Icons.Values) { $icon.Dispose() }
-    if ($serverProcess) {
-        try {
-            if (-not $serverProcess.HasExited) {
-                $serverProcess.Kill()
-                [void]$serverProcess.WaitForExit(3000)
-            }
-        } finally { $serverProcess.Dispose() }
-    }
     if ($showEvent) { $showEvent.Dispose() }
     try { $mutex.ReleaseMutex() } catch { }
     $mutex.Dispose()
