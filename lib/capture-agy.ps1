@@ -59,4 +59,17 @@ if (-not $dllLoaded) {
   }
 }
 
+$conHostStatus = 'read_failed'
+try {
+  $conHostRaw = & (Join-Path $PSScriptRoot 'check-conhost.ps1')
+  $conHostParsed = $conHostRaw | ConvertFrom-Json
+  if ($conHostParsed -and $conHostParsed.status -is [string]) {
+    $conHostStatus = $conHostParsed.status
+  }
+} catch {
+  $conHostStatus = 'read_failed'
+}
+if ($conHostStatus -eq 'policy_conflict') { Write-Output 'CONHOST_POLICY_CONFLICT'; exit 0 }
+if ($conHostStatus -ne 'ok') { Write-Output 'CONHOST_REQUIRED'; exit 0 }
+
 Write-Output ([AgyConPty]::RunCapture($exe, $SettingsFile, $WorkDir, $CaptureFile, $TimeoutMs))

@@ -53,6 +53,7 @@ function loadConfig() {
       Number.isFinite(saved?.pillX) && Number.isFinite(saved?.pillY)) {
     merged.pillDockEdge = 'none';
   }
+  delete merged.autoConfigureConHost;
   merged.pillAutoHide = typeof merged.pillAutoHide === 'boolean' ? merged.pillAutoHide : true;
   merged.pillDockEdge = VALID_DOCK_EDGES.has(merged.pillDockEdge) ? merged.pillDockEdge : 'top';
   return merged;

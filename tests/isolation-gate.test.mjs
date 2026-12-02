@@ -4,16 +4,21 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import net from 'node:net';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 import {
+  CHECK_CONHOST_SCRIPT,
+  checkWindowsConHostDelegation,
+  parseConHostCheckResult,
   isWindowsCliProbeAllowed,
   fetchLiveCodexRateLimits,
   getCodexStatus,
 } from '../lib/codex.mjs';
 
 import {
+  checkWindowsConHostDelegation as checkWindowsConHostDelegationFromAntigravity,
   isWindowsCliProbeAllowed as isWindowsCliProbeAllowedFromAntigravity,
   syncOfficialAntigravityQuota,
   getAntigravityStatus,
@@ -24,6 +29,9 @@ const projectRoot = path.resolve(__dirname, '..');
 const isWin = process.platform === 'win32';
 const OLD_SNAPSHOT = 1704067200000;
 const FRESH_SNAPSHOT = Date.now() + 60_000;
+const execFileAsync = promisify(execFile);
+const ISOLATED_ENV = { AI_QUOTA_ISOLATED_DESKTOP: '1' };
+const conHostReply = status => ({ stdout: JSON.stringify({ status }) });
 
 function makeCodexCache(snapshotAt = OLD_SNAPSHOT) {
   return {
@@ -89,7 +97,7 @@ async function listProbeArtifacts(dir) {
     return [];
   }
   return entries.filter(
-    (n) => /^agy-conpty-.*\.dll$/i.test(n) || /^tmp-capture-/.test(n),
+    (n) => /\.dll$/i.test(n) || /^tmp-capture-/.test(n),
   );
 }
 
@@ -172,6 +180,7 @@ async function startServer(tmpApp, extraEnv) {
   const config = {
     port,
     antigravity: { dataDir: emptyAgy },
+    antigravityOfficialPollSec: 0,
     deepseekApiKey: '',
   };
   await fs.writeFile(
@@ -379,55 +388,236 @@ test(
   },
 );
 
-test(
-  'server non-isolated Windows keeps cache and creates no probe artifacts',
-  { skip: !isWin },
-  async () => {
-    const { tmpApp, dataDir } = await prepareTempServer();
-    let child;
+test('parseConHostCheckResult only admits the JSON ok status', () => {
+  assert.deepEqual(parseConHostCheckResult('{"status":"ok"}\r\n'), { ok: true });
+  const denied = parseConHostCheckResult('{"status":"not_conhost"}');
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /Windows Settings.*Windows Console Host/);
+  const conflict = parseConHostCheckResult('{"status":"policy_conflict"}');
+  assert.equal(conflict.ok, false);
+  assert.match(conflict.error, /Windows Console policy/);
+  for (const output of [
+    '{"status":"read_failed"}', '{"status":"OK"}', '{"status":', '', null, '{}', 'ok',
+    '{"status":"ok"}\nextra output', ['{"status":"ok"}'],
+  ]) {
+    assert.deepEqual(parseConHostCheckResult(output), denied);
+  }
+});
+
+test('Windows ConHost checks re-read results and fail closed on any process error', { skip: !isWin }, async () => {
+  assert.equal(checkWindowsConHostDelegationFromAntigravity, checkWindowsConHostDelegation);
+  const calls = [];
+  const replies = ['ok', 'not_conhost', 'policy_conflict', 'read_failed'];
+  const queryFn = async (...args) => {
+    calls.push(args);
+    return conHostReply(replies.shift());
+  };
+  for (const status of [...replies]) {
+    assert.deepEqual(
+      await checkWindowsConHostDelegation({ queryFn }),
+      parseConHostCheckResult(conHostReply(status).stdout),
+    );
+  }
+  assert.equal(calls.length, 4);
+  const [exe, args, options] = calls[0];
+  assert.equal(exe, 'powershell.exe');
+  assert.deepEqual(args, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', CHECK_CONHOST_SCRIPT]);
+  assert.deepEqual(options, { windowsHide: true, timeout: 4000 });
+  const denied = parseConHostCheckResult('');
+  for (const stdout of ['broken JSON', '']) {
+    assert.deepEqual(await checkWindowsConHostDelegation({ queryFn: () => ({ stdout }) }), denied);
+  }
+  const timeout = Object.assign(new Error('timed out'), { killed: true });
+  const nonzero = Object.assign(new Error('読み取り失敗'), { code: 1, ...conHostReply('ok') });
+  for (const queryFn of [
+    () => Promise.reject(timeout),
+    () => Promise.reject(nonzero),
+    () => { throw new Error('unavailable'); },
+  ]) {
+    assert.deepEqual(await checkWindowsConHostDelegation({ queryFn }), denied);
+  }
+});
+
+test('Windows ConHost check can read the host registry without changing it', { skip: !isWin }, async () => {
+  const result = await checkWindowsConHostDelegation();
+  assert.equal(typeof result.ok, 'boolean');
+  if (result.ok) assert.deepEqual(result, { ok: true });
+  else assert.equal(typeof result.error, 'string');
+});
+
+test('Resolve-ConHostStatus handles Windows 10 delegation support boundaries safely', { skip: !isWin }, async () => {
+  const cases = [
+    { build: 19043, ubr: null, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19044, ubr: 1865, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19045, ubr: 2251, startup: 'missing', policy: 'none', expected: 'ok' },
+    { build: 19044, ubr: 2311, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: 19045, ubr: 3031, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: 22631, ubr: 4169, startup: 'missing', policy: 'none', expected: 'not_conhost' },
+    { build: null, ubr: 2000, startup: 'missing', policy: 'none', expected: 'read_failed' },
+    { build: 19045, ubr: null, startup: 'missing', policy: 'none', expected: 'read_failed' },
+    { build: 19043, ubr: 1000, startup: 'other', policy: 'none', expected: 'not_conhost' },
+    { build: 19043, ubr: 1000, startup: 'missing', policy: 'conflict', expected: 'policy_conflict' },
+    { build: 26100, ubr: 1, startup: 'conhost', policy: 'conflict', expected: 'policy_conflict' },
+    { build: 26100, ubr: 1, startup: 'conhost', policy: 'none', expected: 'ok' },
+  ];
+  const psCases = cases.map(c =>
+    `(Resolve-ConHostStatus -BuildNumber ${c.build === null ? '$null' : c.build} -Ubr ${c.ubr === null ? '$null' : c.ubr} -StartupState '${c.startup}' -PolicyState '${c.policy}')`,
+  ).join(', ');
+  const script = `. '${CHECK_CONHOST_SCRIPT.replace(/'/g, "''")}'; @(${psCases}) | ConvertTo-Json -Compress`;
+  const { stdout } = await execFileAsync('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script,
+  ], { windowsHide: true, timeout: 4000 });
+  assert.deepEqual(JSON.parse(stdout), cases.map(c => c.expected));
+});
+
+test('Codex does not retry a legacy CLI after ConHost delegation drifts', { skip: !isWin }, async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-codex-retry-'));
+  try {
+    const marker = path.join(tmp, 'invocations.txt');
+    const binary = { exe: path.join(tmp, 'legacy-codex.cmd'), isCmd: true };
+    await fs.writeFile(binary.exe, [
+      '@echo off',
+      'echo %*>> "' + marker + '"',
+      "echo error: unexpected argument '--disable' found 1>&2",
+      'exit /b 2',
+      '',
+    ].join('\r\n'));
+    let queries = 0;
+    const queryFn = () => conHostReply(++queries === 1 ? 'ok' : 'not_conhost');
+    const result = await fetchLiveCodexRateLimits({ binary, proxy: {}, env: ISOLATED_ENV, queryFn });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Windows Console Host/);
+    assert.equal(queries, 2);
+    assert.equal((await fs.readFile(marker, 'utf8')).trim(), 'app-server --disable plugins');
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+test('Antigravity discards prepared capture files when ConHost recheck fails', { skip: !isWin }, async () => {
+  const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-agy-recheck-'));
+  const dataDir = path.join(tmp, 'data');
+  try {
+    let queries = 0;
+    let preparedFiles;
+    const queryFn = async () => {
+      if (++queries === 1) return conHostReply('ok');
+      const [captureDir] = await listProbeArtifacts(dataDir);
+      if (captureDir) preparedFiles = await fs.readdir(path.join(dataDir, captureDir));
+      return conHostReply('read_failed');
+    };
+    const result = await syncOfficialAntigravityQuota(tmp, ISOLATED_ENV, queryFn);
+    assert.equal(result.status, 'unavailable');
+    assert.match(result.error, /Windows Console Host/);
+    assert.equal(queries, 2);
+    assert.deepEqual(preparedFiles?.sort(), ['capture.cjs', 'capture.cmd', 'settings.json']);
+    assert.deepEqual(await fs.readdir(dataDir), []);
+  } finally {
+    await fs.rm(tmp, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
+for (const status of ['not_conhost', 'read_failed']) {
+  test('ConHost ' + status + ' blocks isolated Windows probes and preserves caches', { skip: !isWin }, async () => {
+    const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-conhost-'));
     try {
+      const dataDir = path.join(tmp, 'data');
+      const marker = path.join(tmp, 'probe-invoked.txt');
+      const binary = { exe: path.join(tmp, 'fake-probe.cmd'), isCmd: true };
+      await fs.writeFile(binary.exe, '@echo off\r\necho invoked> "' + marker + '"\r\n');
+      const env = ISOLATED_ENV;
+      const queryFn = () => conHostReply(status);
+      const live = await fetchLiveCodexRateLimits({ binary, proxy: {}, timeoutMs: 3000, env, queryFn });
+      assert.equal(live.ok, false);
+      assert.match(live.error, /Windows Console Host/);
+      await assert.rejects(fs.access(marker), { code: 'ENOENT' });
+
+      const unavailable = await syncOfficialAntigravityQuota(tmp, env, queryFn);
+      assert.equal(unavailable.status, 'unavailable');
+      assert.match(unavailable.error, /Windows Console Host/);
+      for (const force of [false, true]) {
+        const noCache = await getAntigravityStatus({}, force, tmp, 300, undefined, 20, env, queryFn);
+        assert.equal(noCache.officialStatus, 'unavailable');
+        assert.match(noCache.officialError, /Windows Console Host/);
+      }
+      await assert.rejects(fs.access(dataDir), { code: 'ENOENT' });
+
+      await fs.mkdir(dataDir);
       const codexFile = path.join(dataDir, 'codex-quota.json');
       const agyFile = path.join(dataDir, 'antigravity-quota.json');
-      const codexText = JSON.stringify(makeCodexCache(FRESH_SNAPSHOT), null, 2);
-      const agyText = JSON.stringify(makeAgyCache(OLD_SNAPSHOT), null, 2);
-      await fs.writeFile(codexFile, codexText, 'utf8');
-      await fs.writeFile(agyFile, agyText, 'utf8');
+      const codexText = JSON.stringify(makeCodexCache(FRESH_SNAPSHOT));
+      const agySnapshot = { ...makeAgyCache(), error: null };
+      const agyText = JSON.stringify(agySnapshot);
+      await fs.writeFile(codexFile, codexText);
+      await fs.writeFile(agyFile, agyText);
+      const syncedBlocked = await syncOfficialAntigravityQuota(tmp, env, queryFn);
+      assert.equal(syncedBlocked.status, 'ok');
+      assert.equal(syncedBlocked.snapshotAt, OLD_SNAPSHOT);
+      assert.deepEqual(syncedBlocked.buckets, agySnapshot.buckets);
+      assert.match(syncedBlocked.error, /Windows Console Host/);
 
-      const started = await startServer(tmpApp, { AI_QUOTA_ISOLATED_DESKTOP: '0' });
-      child = started.child;
-      const { baseUrl } = started;
-
-      const healthRes = await fetch(`${baseUrl}/api/health`);
-      assert.equal(healthRes.status, 200);
-      const healthBody = await healthRes.json();
-      assert.equal(healthBody.ok, true);
-      assert.equal(healthBody.app, 'ai-quota-monitor');
-
-      const statusRes = await fetch(`${baseUrl}/api/status`);
-      assert.equal(statusRes.status, 200);
-      const statusJson = await statusRes.json();
-      assert.equal(statusJson.antigravity.officialSnapshotAt, OLD_SNAPSHOT);
-      assert.equal(statusJson.codex.snapshotAt, FRESH_SNAPSHOT);
+      for (const force of [false, true]) {
+        const codex = await getCodexStatus({}, force, tmp, env, queryFn);
+        assert.equal(codex.snapshotAt, FRESH_SNAPSHOT);
+        assert.match(codex.liveError, /Windows Console Host/);
+        const agy = await getAntigravityStatus({}, force, tmp, 300, undefined, 20, env, queryFn);
+        assert.equal(agy.officialStatus, 'ok');
+        assert.equal(agy.officialSnapshotAt, OLD_SNAPSHOT);
+        assert.match(agy.officialError, /Windows Console Host/);
+      }
+      const manualSyncStatus = await getAntigravityStatus({}, false, tmp, 300, syncedBlocked, 20, env, queryFn);
+      assert.equal(manualSyncStatus.officialStatus, 'ok');
+      assert.equal(manualSyncStatus.officialSnapshotAt, OLD_SNAPSHOT);
+      assert.match(manualSyncStatus.officialError, /Windows Console Host/);
       assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
       assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
-
-      const refreshRes = await fetch(`${baseUrl}/api/refresh`, { method: 'POST' });
-      assert.equal(refreshRes.status, 200);
-      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
-      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
-
-      const syncRes = await fetch(`${baseUrl}/api/antigravity/sync-official`, { method: 'POST' });
-      assert.equal(syncRes.status, 200);
-      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
-      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
-
       assert.deepEqual(await listProbeArtifacts(dataDir), []);
     } finally {
-      if (child) await killChild(child);
-      await fs.rm(tmpApp, { recursive: true, force: true, maxRetries: 3 });
+      await fs.rm(tmp, { recursive: true, force: true, maxRetries: 3 });
     }
-  },
-);
+  });
+}
+
+test('Windows HTTP routes keep caches and create no probe artifacts in non-isolated mode', { skip: !isWin }, async () => {
+  const { tmpApp, dataDir } = await prepareTempServer();
+  let child;
+  try {
+    const codexFile = path.join(dataDir, 'codex-quota.json');
+    const agyFile = path.join(dataDir, 'antigravity-quota.json');
+    const codexText = JSON.stringify(makeCodexCache(FRESH_SNAPSHOT), null, 2);
+    const agyText = JSON.stringify(makeAgyCache(OLD_SNAPSHOT), null, 2);
+    await fs.writeFile(codexFile, codexText, 'utf8');
+    await fs.writeFile(agyFile, agyText, 'utf8');
+
+    const started = await startServer(tmpApp, { AI_QUOTA_ISOLATED_DESKTOP: '0' });
+    child = started.child;
+    const { baseUrl } = started;
+
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthBody = await healthRes.json();
+    assert.equal(healthBody.ok, true);
+    assert.equal(healthBody.app, 'ai-quota-monitor');
+
+    for (const [method, route] of [
+      ['GET', '/api/status'], ['POST', '/api/refresh'], ['POST', '/api/antigravity/sync-official'],
+    ]) {
+      const response = await fetch(baseUrl + route, { method });
+      assert.equal(response.status, 200);
+      const status = await response.json();
+      assert.equal(status.antigravity.officialStatus, 'ok');
+      assert.equal(status.antigravity.officialSnapshotAt, OLD_SNAPSHOT);
+      assert.equal(status.codex.snapshotAt, FRESH_SNAPSHOT);
+      assert.equal(await fs.readFile(codexFile, 'utf8'), codexText);
+      assert.equal(await fs.readFile(agyFile, 'utf8'), agyText);
+    }
+
+    assert.deepEqual(await listProbeArtifacts(dataDir), []);
+  } finally {
+    if (child) await killChild(child);
+    await fs.rm(tmpApp, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
 
 test(
   'server isolated Windows /api/window/pin returns pinned=false',
@@ -448,7 +638,7 @@ test(
         'utf8',
       );
 
-      const started = await startServer(tmpApp, { AI_QUOTA_ISOLATED_DESKTOP: '1' });
+      const started = await startServer(tmpApp, ISOLATED_ENV);
       child = started.child;
       const { baseUrl } = started;
 

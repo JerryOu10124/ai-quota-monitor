@@ -1,6 +1,15 @@
 ﻿param([switch]$OpenWindow)
 
 $ErrorActionPreference = 'Stop'
+
+$script:LogPath = Join-Path $PSScriptRoot 'tray.log'
+function Write-TrayLog([string]$Msg) {
+    try {
+        $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Msg
+        Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
+    } catch { }
+}
+
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName PresentationCore
 Add-Type -AssemblyName WindowsBase
@@ -213,14 +222,6 @@ public static class QuotaServerLauncher {
 '@
 
 . (Join-Path $PSScriptRoot 'wpf-ui.ps1')
-
-$script:LogPath = Join-Path $PSScriptRoot 'tray.log'
-function Write-TrayLog([string]$Msg) {
-    try {
-        $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Msg
-        Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
-    } catch { }
-}
 
 $port = 18765
 foreach ($name in 'config.json', 'config.example.json') {
@@ -815,6 +816,10 @@ function Hide-PillWindow {
 $created = $false
 $mutex = New-Object System.Threading.Mutex($true, 'Local\AIQuotaMonitorTray', [ref]$created)
 if (-not $created) {
+    if (-not $OpenWindow) {
+        $mutex.Dispose()
+        return
+    }
     for ($i = 0; $i -lt 10; $i++) {
         try {
             $ev = [System.Threading.EventWaitHandle]::OpenExisting('Local\AIQuotaMonitorShowEvent')
