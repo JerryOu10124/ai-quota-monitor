@@ -114,11 +114,15 @@ test('buildAppServerSpawn preserves exe and cmd invocation shapes', () => {
   assert.deepEqual(cmdPlain.args, ['/d', '/c', 'C:\\npm\\codex.cmd', 'app-server']);
 });
 
+const allowConHostQuery = async () => ({ stdout: '{"status":"ok"}' });
+
 test('fetchLiveCodexRateLimits prefers --disable plugins on modern binaries', async () => {
   await withTemp(async root => {
     const shim = await createCodexShim(root, 'modern', 'modern');
-    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_TEST_OVERRIDE: 'allow' };
-    const res = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
+    const res = await fetchLiveCodexRateLimits({
+      binary: shim.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(res.ok, true);
     assert.equal(res.snapshot.primary.remainingPercent, 88);
     assert.deepEqual(await shim.readCalls(), [['app-server', '--disable', 'plugins']]);
@@ -128,16 +132,20 @@ test('fetchLiveCodexRateLimits prefers --disable plugins on modern binaries', as
 test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mtime, and re-probes after upgrade', async () => {
   await withTemp(async root => {
     const shim = await createCodexShim(root, 'legacy', 'legacy_reject');
-    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_TEST_OVERRIDE: 'allow' };
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
 
-    const first = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
+    const first = await fetchLiveCodexRateLimits({
+      binary: shim.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(first.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
       ['app-server'],
     ]);
 
-    const second = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
+    const second = await fetchLiveCodexRateLimits({
+      binary: shim.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(second.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
@@ -151,7 +159,9 @@ test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mt
     const bumped = new Date(stat.mtimeMs + 5000);
     await fs.utimes(shim.binary.exe, bumped, bumped);
 
-    const third = await fetchLiveCodexRateLimits({ binary: shim.binary, proxy: {}, timeoutMs: 5000, env });
+    const third = await fetchLiveCodexRateLimits({
+      binary: shim.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(third.ok, true);
     assert.deepEqual(await shim.readCalls(), [
       ['app-server', '--disable', 'plugins'],
@@ -164,14 +174,18 @@ test('fetchLiveCodexRateLimits falls back once on unsupported flag, caches by mt
 
 test('fetchLiveCodexRateLimits does not retry generic errors and handles early exit without EPIPE', async () => {
   await withTemp(async root => {
-    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1', AI_QUOTA_CONHOST_TEST_OVERRIDE: 'allow' };
+    const env = { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '1' };
     const generic = await createCodexShim(root, 'generic', 'generic_fail');
-    const genericRes = await fetchLiveCodexRateLimits({ binary: generic.binary, proxy: {}, timeoutMs: 5000, env });
+    const genericRes = await fetchLiveCodexRateLimits({
+      binary: generic.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(genericRes.ok, false);
     assert.deepEqual(await generic.readCalls(), [['app-server', '--disable', 'plugins']]);
 
     const early = await createCodexShim(root, 'early', 'early_exit');
-    const earlyRes = await fetchLiveCodexRateLimits({ binary: early.binary, proxy: {}, timeoutMs: 5000, env });
+    const earlyRes = await fetchLiveCodexRateLimits({
+      binary: early.binary, proxy: {}, timeoutMs: 5000, env, queryFn: allowConHostQuery,
+    });
     assert.equal(earlyRes.ok, false);
   });
 });

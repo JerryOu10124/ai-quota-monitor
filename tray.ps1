@@ -1,4 +1,4 @@
-﻿param([switch]$OpenWindow, [switch]$RestoreDefaultTerminal)
+﻿param([switch]$OpenWindow)
 
 $ErrorActionPreference = 'Stop'
 
@@ -8,321 +8,6 @@ function Write-TrayLog([string]$Msg) {
         $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Msg
         Add-Content -LiteralPath $script:LogPath -Value $line -Encoding UTF8
     } catch { }
-}
-
-$script:ConHostGuid = '{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}'
-$script:DelegationNames = @('DelegationConsole', 'DelegationTerminal')
-
-function Get-ConsoleDelegationState([string]$SubKeyPath = 'Console\%%Startup') {
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SubKeyPath, $false)
-    $values = @{}
-    $isConHost = $true
-    try {
-        $names = if ($key) { $key.GetValueNames() }
-        foreach ($name in $script:DelegationNames) {
-            $entry = @{ Exists = [bool]($names -contains $name); Kind = $null; Value = $null }
-            if ($entry.Exists) {
-                $entry.Kind = $key.GetValueKind($name).ToString()
-                $entry.Value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-            }
-            if (-not $entry.Exists -or $entry.Kind -ne 'String' -or $entry.Value -ine $script:ConHostGuid) {
-                $isConHost = $false
-            }
-            $values[$name] = $entry
-        }
-    } finally {
-        if ($key) { $key.Dispose() }
-    }
-    return @{ IsConHost = $isConHost; Values = $values }
-}
-
-function Test-ConsolePolicyConflict {
-    foreach ($hive in @([Microsoft.Win32.Registry]::LocalMachine, [Microsoft.Win32.Registry]::CurrentUser)) {
-        foreach ($path in @('SOFTWARE\Policies\Microsoft\Windows\Console',
-                            'SOFTWARE\Policies\Microsoft\Windows\Console\%%Startup')) {
-            $key = $hive.OpenSubKey($path, $false)
-            if (-not $key) { continue }
-            try {
-                $names = $key.GetValueNames()
-                foreach ($name in $script:DelegationNames) {
-                    if ($names -notcontains $name) { continue }
-                    $kind = $key.GetValueKind($name).ToString()
-                    $value = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                    if ($kind -ne 'String' -or $value -isnot [string] -or $value -ine $script:ConHostGuid) {
-                        return @{ HasConflict = $true; Reason = "$($key.Name)\$name selects another default terminal." }
-                    }
-                }
-            } finally {
-                $key.Dispose()
-            }
-        }
-    }
-    return @{ HasConflict = $false; Reason = '' }
-}
-
-function Write-AtomicConsoleJson($Value, [string]$Path, [switch]$Replace) {
-    $temporary = '{0}.{1}.{2}.tmp' -f $Path, $PID, [Guid]::NewGuid().ToString('N')
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Value -Depth 100))
-    try {
-        $stream = [System.IO.File]::Open($temporary, [System.IO.FileMode]::CreateNew,
-            [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
-        try { $stream.Write($bytes, 0, $bytes.Length) }
-        finally { $stream.Dispose() }
-
-        if ($Replace) {
-            [System.IO.File]::Replace($temporary, $Path, [NullString]::Value)
-        } else {
-            [System.IO.File]::Move($temporary, $Path)
-        }
-    } catch {
-        if ([System.IO.File]::Exists($temporary)) {
-            [System.IO.File]::Delete($temporary)
-        }
-        throw
-    }
-}
-
-function Read-ConsoleDelegationBackup([string]$BackupPath, [switch]$SkipMachineCheck) {
-    if (-not [System.IO.File]::Exists($BackupPath)) { throw 'Console delegation backup is missing.' }
-    $backup = [System.IO.File]::ReadAllText($BackupPath) | ConvertFrom-Json
-    $savedAt = [DateTimeOffset]::MinValue
-    if ($backup.version -ne 1 -or [string]::IsNullOrWhiteSpace($backup.machine) -or
-        [string]::IsNullOrWhiteSpace($backup.sid) -or
-        -not [DateTimeOffset]::TryParse([string]$backup.savedAt, [ref]$savedAt)) {
-        throw 'Console delegation backup metadata is invalid.'
-    }
-    if (-not $SkipMachineCheck -and ($backup.machine -ine $env:COMPUTERNAME -or
-            $backup.sid -ne [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value)) {
-        throw 'Console delegation backup belongs to a different machine or Windows user.'
-    }
-    foreach ($name in $script:DelegationNames) {
-        $entry = $backup.values.$name
-        if ($entry.Exists -isnot [bool] -or -not $entry.PSObject.Properties['Value']) {
-            throw "Console delegation backup entry for $name is invalid."
-        }
-        if (-not $entry.Exists) { continue }
-        $value = $entry.Value
-        switch ($entry.Kind) {
-            { $_ -in 'String', 'ExpandString' } { $valid = $value -is [string] }
-            { $_ -in 'DWord', 'QWord' } {
-                $valid = ($value -is [int] -or $value -is [long]) -and
-                    ($entry.Kind -eq 'QWord' -or ($value -ge [int]::MinValue -and $value -le [int]::MaxValue))
-                if ($valid -and $entry.Kind -eq 'QWord') { $entry.Value = [long]$value }
-            }
-            { $_ -in 'Binary', 'None' } {
-                $valid = $value -is [array] -and @($value | Where-Object {
-                    $_ -isnot [int] -or $_ -lt 0 -or $_ -gt 255
-                }).Count -eq 0
-                if ($valid) { $entry.Value = [byte[]]$value }
-            }
-            'MultiString' {
-                $valid = $value -is [array] -and @($value | Where-Object { $_ -isnot [string] }).Count -eq 0
-                if ($valid) { $entry.Value = [string[]]$value }
-            }
-            default { $valid = $false }
-        }
-        if (-not $valid) { throw "Console delegation backup value for $name is invalid." }
-    }
-    return $backup
-}
-
-function Set-ConsoleDelegationValue($Key, [string]$Name, $Entry) {
-    if ($Entry.Exists) {
-        $Key.SetValue($Name, $Entry.Value, [Microsoft.Win32.RegistryValueKind]$Entry.Kind)
-    } else {
-        $Key.DeleteValue($Name, $false)
-    }
-}
-
-function Ensure-ConHostDelegation {
-    param(
-        [bool]$Enabled = $true,
-        [string]$SubKeyPath = 'Console\%%Startup',
-        [string]$BackupPath = (Join-Path $PSScriptRoot 'data\console-delegation-backup.json'),
-        [switch]$SkipPolicyCheck
-    )
-    try {
-        if (-not $SkipPolicyCheck) {
-            $policy = Test-ConsolePolicyConflict
-            if ($policy.HasConflict) {
-                Write-TrayLog $policy.Reason
-                return @{ Ok = $false; Changed = $false; Status = 'policy_conflict'; Error = $policy.Reason }
-            }
-        }
-        $state = Get-ConsoleDelegationState $SubKeyPath
-    } catch {
-        return @{ Ok = $false; Changed = $false; Status = 'read_failed'; Error = $_.Exception.Message }
-    }
-
-    if ($state.IsConHost) { return @{ Ok = $true; Changed = $false; Status = 'already_conhost' } }
-    if (-not $Enabled) {
-        Write-TrayLog 'Automatic Windows Console Host configuration is disabled.'
-        return @{ Ok = $false; Changed = $false; Status = 'disabled' }
-    }
-
-    try {
-        if (-not [System.IO.File]::Exists($BackupPath)) {
-            [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($BackupPath)))
-            Write-AtomicConsoleJson @{
-                version = 1
-                machine = $env:COMPUTERNAME
-                sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-                savedAt = [DateTimeOffset]::UtcNow.ToString('o')
-                values = $state.Values
-            } $BackupPath
-        }
-        $null = Read-ConsoleDelegationBackup $BackupPath
-    } catch {
-        return @{ Ok = $false; Changed = $false; Status = 'backup_failed'; Error = $_.Exception.Message }
-    }
-
-    try {
-        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SubKeyPath)
-        try {
-            $key.SetValue('DelegationConsole', $script:ConHostGuid, [Microsoft.Win32.RegistryValueKind]::String)
-            try {
-                $key.SetValue('DelegationTerminal', $script:ConHostGuid, [Microsoft.Win32.RegistryValueKind]::String)
-            } catch {
-                try { Set-ConsoleDelegationValue $key 'DelegationConsole' $state.Values.DelegationConsole }
-                catch { Write-TrayLog ("Console delegation rollback failed: " + $_.Exception.Message) }
-                throw
-            }
-        } finally {
-            $key.Dispose()
-        }
-    } catch {
-        Write-TrayLog ("Console delegation write failed: " + $_.Exception.Message)
-        return @{ Ok = $false; Changed = $false; Status = 'write_failed'; Error = $_.Exception.Message }
-    }
-
-    try {
-        if ((Get-ConsoleDelegationState $SubKeyPath).IsConHost) {
-            return @{ Ok = $true; Changed = $true; Status = 'configured' }
-        }
-        throw 'The registry did not return both Windows Console Host values after writing.'
-    } catch {
-        Write-TrayLog ("Console delegation verification failed: " + $_.Exception.Message)
-        return @{ Ok = $false; Changed = $false; Status = 'verify_failed'; Error = $_.Exception.Message }
-    }
-}
-
-function Get-TrayStartupConfig([string]$RootDir = $PSScriptRoot) {
-    $cfgPort = 18765
-    $portRead = $false
-    $cfgAutoConHost = $true
-    foreach ($name in 'config.json', 'config.example.json') {
-        $file = Join-Path $RootDir $name
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-        try {
-            $settings = Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json
-            $value = $settings.port
-            if (-not $portRead -and ($value -is [int] -or $value -is [long] -or $value -is [double]) -and
-                $value -ge 1 -and $value -le 65535 -and $value -eq [Math]::Truncate($value)) {
-                $cfgPort = [int]$value
-            }
-            if ($settings.PSObject.Properties['autoConfigureConHost']) {
-                if ($settings.autoConfigureConHost -is [bool]) { $cfgAutoConHost = $settings.autoConfigureConHost }
-                break
-            }
-        } catch { }
-        $portRead = $true
-    }
-    return @{ Port = $cfgPort; AutoConfigureConHost = $cfgAutoConHost; BaseUrl = "http://127.0.0.1:$cfgPort" }
-}
-
-function Disable-AutoConHostConfig {
-    param(
-        [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.json'),
-        [string]$BaseUrl = '',
-        [string]$ExpectedRoot = $PSScriptRoot,
-        [switch]$SkipLiveServer
-    )
-    if (-not $SkipLiveServer -and -not [string]::IsNullOrWhiteSpace($BaseUrl)) {
-        $health = $null
-        try {
-            $health = Invoke-RestMethod -Uri "$BaseUrl/api/health" -TimeoutSec 1 -MaximumRedirection 0
-        } catch {
-            $health = $null
-        }
-        $matchesApp = $health -and ($health.ok -is [bool]) -and $health.ok -and
-            ($health.app -is [string]) -and ($health.app -ceq 'ai-quota-monitor') -and
-            ($health.appRoot -is [string]) -and [string]::Equals($health.appRoot, $ExpectedRoot, [StringComparison]::OrdinalIgnoreCase)
-        if ($matchesApp) {
-            try {
-                $resp = Invoke-RestMethod -Method Post -Uri "$BaseUrl/api/config" `
-                    -ContentType 'application/json; charset=utf-8' `
-                    -Body '{"autoConfigureConHost":false}' `
-                    -TimeoutSec 3 -MaximumRedirection 0
-                if (-not $resp -or -not $resp.config -or $resp.config.autoConfigureConHost -ne $false) {
-                    throw 'Running server did not confirm autoConfigureConHost=false.'
-                }
-                return
-            } catch {
-                throw ("Failed to persist autoConfigureConHost=false through running server: " + $_.Exception.Message)
-            }
-        }
-    }
-
-    [void][System.IO.Directory]::CreateDirectory([System.IO.Path]::GetDirectoryName([System.IO.Path]::GetFullPath($ConfigPath)))
-    if ([System.IO.File]::Exists($ConfigPath)) {
-        try {
-            $settings = [System.IO.File]::ReadAllText($ConfigPath) | ConvertFrom-Json
-            if ($settings -isnot [pscustomobject]) { throw 'Expected a JSON object.' }
-            $settings | Add-Member -NotePropertyName autoConfigureConHost -NotePropertyValue $false -Force
-            Write-AtomicConsoleJson $settings $ConfigPath -Replace
-        } catch {
-            throw 'Unable to disable automatic Windows Console Host configuration in config.json.'
-        }
-    } else {
-        Write-AtomicConsoleJson @{ autoConfigureConHost = $false } $ConfigPath
-    }
-}
-
-function Restore-ConHostDelegation {
-    param(
-        [string]$SubKeyPath = 'Console\%%Startup',
-        [string]$BackupPath = (Join-Path $PSScriptRoot 'data\console-delegation-backup.json'),
-        [string]$ConfigPath = (Join-Path $PSScriptRoot 'config.json'),
-        [string]$BaseUrl = '',
-        [string]$ExpectedRoot = $PSScriptRoot,
-        [switch]$SkipLiveServer,
-        [switch]$SkipMachineCheck
-    )
-    $changed = $false
-    $conflicts = @()
-    try {
-        $backup = Read-ConsoleDelegationBackup $BackupPath -SkipMachineCheck:$SkipMachineCheck
-        $state = Get-ConsoleDelegationState $SubKeyPath
-        Disable-AutoConHostConfig -ConfigPath $ConfigPath -BaseUrl $BaseUrl -ExpectedRoot $ExpectedRoot -SkipLiveServer:$SkipLiveServer
-        $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($SubKeyPath, $true)
-        try {
-            foreach ($name in $script:DelegationNames) {
-                $entry = $state.Values[$name]
-                if (-not $key -or $entry.Kind -ne 'String' -or $entry.Value -ine $script:ConHostGuid) {
-                    $conflicts += $name
-                    Write-TrayLog "Console delegation restore conflict: $name no longer selects Windows Console Host."
-                    continue
-                }
-                Set-ConsoleDelegationValue $key $name $backup.values.$name
-                $changed = $true
-            }
-        } finally {
-            if ($key) { $key.Dispose() }
-        }
-        $status = if ($conflicts.Count) { 'conflict' } else { 'restored' }
-        return @{ Ok = $true; Changed = $changed; Status = $status; Conflicts = $conflicts }
-    } catch {
-        return @{ Ok = $false; Changed = $changed; Status = 'restore_failed'; Error = $_.Exception.Message }
-    }
-}
-
-$script:StartupConfig = Get-TrayStartupConfig
-
-if ($RestoreDefaultTerminal) {
-    $result = Restore-ConHostDelegation -BaseUrl $script:StartupConfig.BaseUrl | ConvertTo-Json -Compress
-    Write-TrayLog "Console delegation restore: $result"
-    Write-Output $result
-    return
 }
 
 Add-Type -AssemblyName PresentationFramework
@@ -423,7 +108,7 @@ public static class QuotaServerLauncher {
         return new Win32Exception(code, operation + ": " + code);
     }
 
-    static IntPtr BuildEnvironment(string token, bool conHostVerified) {
+    static IntPtr BuildEnvironment(string token) {
         var entries = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         IntPtr environment = GetEnvironmentStringsW();
         if (environment == IntPtr.Zero) throw LastError("GetEnvironmentStringsW");
@@ -440,13 +125,12 @@ public static class QuotaServerLauncher {
         }
         entries["AI_QUOTA_INSTANCE_TOKEN"] = token;
         entries["AI_QUOTA_ISOLATED_DESKTOP"] = "1";
-        entries["AI_QUOTA_CONHOST_VERIFIED"] = conHostVerified ? "1" : "0";
         var block = new StringBuilder();
         foreach (var entry in entries) block.Append(entry.Key).Append('=').Append(entry.Value).Append('\0');
         return Marshal.StringToHGlobalUni(block.ToString());
     }
 
-    public static LaunchResult Start(string nodePath, string workDir, string token, bool conHostVerified) {
+    public static LaunchResult Start(string nodePath, string workDir, string token) {
         var info = new LaunchResult { DesktopName = "ai-quota-hidden-" + Guid.NewGuid().ToString("N") };
         var worker = new Thread(() => {
             IntPtr environment = IntPtr.Zero;
@@ -463,7 +147,7 @@ public static class QuotaServerLauncher {
                     throw LastError("SetInformationJobObject");
                 }
 
-                environment = BuildEnvironment(token, conHostVerified);
+                environment = BuildEnvironment(token);
                 var si = new STARTUPINFOEX();
                 si.StartupInfo.cb = Marshal.SizeOf(typeof(STARTUPINFOEX));
                 si.StartupInfo.lpDesktop = info.DesktopName;
@@ -539,9 +223,20 @@ public static class QuotaServerLauncher {
 
 . (Join-Path $PSScriptRoot 'wpf-ui.ps1')
 
-$port = $script:StartupConfig.Port
-$autoConfigureConHost = $script:StartupConfig.AutoConfigureConHost
-$baseUrl = $script:StartupConfig.BaseUrl
+$port = 18765
+foreach ($name in 'config.json', 'config.example.json') {
+    $file = Join-Path $PSScriptRoot $name
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    try {
+        $value = (Get-Content -LiteralPath $file -Raw -Encoding UTF8 | ConvertFrom-Json).port
+        if (($value -is [int] -or $value -is [long] -or $value -is [double]) -and
+            $value -ge 1 -and $value -le 65535 -and $value -eq [Math]::Truncate($value)) {
+            $port = [int]$value
+        }
+    } catch { }
+    break
+}
+$baseUrl = "http://127.0.0.1:$port"
 $startupShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\AI Quota Monitor.lnk'
 $script:InstanceToken = [Guid]::NewGuid().ToString('N')
 $script:IsolatedServer = $null
@@ -1173,12 +868,7 @@ try {
         }
     } else {
         try {
-            $nodePath = Find-Node
-            $conHostRes = Ensure-ConHostDelegation -Enabled $autoConfigureConHost
-            if (-not $conHostRes.Ok) {
-                Write-TrayLog "Windows Console Host verification failed ($($conHostRes.Status)): $($conHostRes.Error)"
-            }
-            $script:IsolatedServer = [QuotaServerLauncher]::Start($nodePath, $PSScriptRoot, $script:InstanceToken, [bool]$conHostRes.Ok)
+            $script:IsolatedServer = [QuotaServerLauncher]::Start((Find-Node), $PSScriptRoot, $script:InstanceToken)
             if ($script:IsolatedServer.Success) {
                 $deadline = [DateTime]::UtcNow.AddSeconds(6)
                 do {
