@@ -1,26 +1,19 @@
 param(
-  [string]$SettingsFile,
+  [string]$ExePath,
+  [string]$LogFile,
   [string]$WorkDir,
-  [string]$CaptureFile,
+  [string]$StdoutFile,
   [string]$DllPath,
   [string]$SourceFile,
-  [int]$TimeoutMs = 12000
+  [long]$DeadlineUtcMs,
+  [int]$MaxStdoutBytes = 262144,
+  [int]$MaxStderrBytes = 65536,
+  [string]$CheckConHostScript = ""
 )
 
 $ErrorActionPreference = 'Stop'
-$exe = (Get-Command agy.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-if (-not $exe) {
-  foreach ($name in 'agy.exe', 'agy-real.exe') {
-    $candidate = Join-Path $env:LOCALAPPDATA ('agy\bin\' + $name)
-    if (Test-Path -LiteralPath $candidate -PathType Leaf) { $exe = $candidate; break }
-  }
-}
-if (-not $exe) {
-  $exe = (Get-Command agy-real.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-}
-if (-not $exe) { Write-Output 'NO_EXE'; exit 0 }
-$real = Join-Path (Split-Path $exe) 'agy-real.exe'
-if (Test-Path -LiteralPath $real -PathType Leaf) { $exe = $real }
+if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) { Write-Output 'NO_EXE'; exit 0 }
+if (-not $CheckConHostScript) { $CheckConHostScript = Join-Path $PSScriptRoot 'check-conhost.ps1' }
 
 $dllLoaded = $false
 if (Test-Path -LiteralPath $DllPath -PathType Leaf) {
@@ -34,7 +27,7 @@ if (Test-Path -LiteralPath $DllPath -PathType Leaf) {
 if (-not $dllLoaded) {
   $dllDir = Split-Path -Parent $DllPath
   [void][System.IO.Directory]::CreateDirectory($dllDir)
-  $tmpName = 'agy-conpty-' + $PID + '.tmp.dll'
+  $tmpName = 'agy-job-' + $PID + '.tmp.dll'
   $tmpDll = Join-Path $dllDir $tmpName
   # PowerShell 5.1 treats absolute OutputAssembly paths as wildcard patterns.
   Push-Location -LiteralPath $dllDir
@@ -50,10 +43,11 @@ if (-not $dllLoaded) {
     Pop-Location
     Remove-Item -LiteralPath $tmpDll -Force -ErrorAction SilentlyContinue
   }
-  Get-ChildItem -LiteralPath $dllDir -Filter 'agy-conpty-*.dll' -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.FullName -ne $DllPath -and $_.Name -notlike '*.tmp.dll' } |
+  $dllWrittenAt = (Get-Item -LiteralPath $DllPath).LastWriteTimeUtc
+  Get-ChildItem -LiteralPath $dllDir -Filter 'agy-job-*.dll' -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -ne $DllPath -and $_.Name -notlike '*.tmp.dll' -and $_.LastWriteTimeUtc -lt $dllWrittenAt } |
     Remove-Item -Force -ErrorAction SilentlyContinue
-  if (-not ([System.Management.Automation.PSTypeName]'AgyConPty').Type) {
+  if (-not ([System.Management.Automation.PSTypeName]'AgyJobExec').Type) {
     # The CLR can cache the failed load of the old file at this path.
     [void][System.Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes($DllPath))
   }
@@ -61,7 +55,9 @@ if (-not $dllLoaded) {
 
 $conHostStatus = 'read_failed'
 try {
-  $conHostRaw = & (Join-Path $PSScriptRoot 'check-conhost.ps1')
+  $LASTEXITCODE = 0
+  $conHostRaw = & $CheckConHostScript
+  if (-not $? -or $LASTEXITCODE -ne 0) { throw 'ConHost check failed' }
   $conHostParsed = $conHostRaw | ConvertFrom-Json
   if ($conHostParsed -and $conHostParsed.status -is [string]) {
     $conHostStatus = $conHostParsed.status
@@ -72,4 +68,7 @@ try {
 if ($conHostStatus -eq 'policy_conflict') { Write-Output 'CONHOST_POLICY_CONFLICT'; exit 0 }
 if ($conHostStatus -ne 'ok') { Write-Output 'CONHOST_REQUIRED'; exit 0 }
 
-Write-Output ([AgyConPty]::RunCapture($exe, $SettingsFile, $WorkDir, $CaptureFile, $TimeoutMs))
+$remainingMs = $DeadlineUtcMs - [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - 1500
+if ($remainingMs -lt 2000) { Write-Output 'TIMEOUT'; exit 0 }
+
+Write-Output ([AgyJobExec]::Run($ExePath, $LogFile, $WorkDir, $StdoutFile, [int]$remainingMs, $MaxStdoutBytes, $MaxStderrBytes))

@@ -11,11 +11,13 @@
 
 ### 核心特性
 
+- **账单**：总览按 Antigravity 本期时间段对比两款订阅，DeepSeek 单列账户余额。Codex 与 Antigravity 详情页按本地时间汇总今日、本周（周一起算）和本月用量，展示本月等效成本、同期订阅费倍数、缓存命中率和费用前五的模型。输入包含缓存读取。Codex 按 [OpenAI 标准 API 定价](https://developers.openai.com/api/docs/pricing/) 估算，缓存写入按 30 分钟计算，未匹配价格的模型只统计用量。Antigravity 按模型费率估算，未匹配时标注估算价。两款订阅的月费基准各自默认为 20 美元，可在设置中修改或填 0 关闭倍数。估算不代表实际扣款。
+
 - **原生黑曜石 Bento 浮窗（WPF Flyout）**：无浏览器标题栏、深色毛玻璃双列卡片，点击托盘图标即可从右下角丝滑弹出，支持拖动、置顶与设置保存。
 - **桌面迷你悬浮胶囊（Mini Capsule）**：超薄单行胶囊常驻屏幕角落，随时抬眼查看 `GPT / AGY / DS` 核心余量，单击展开完整面板。
 - **Tri-Arc AI 棱镜托盘图标**：三色弧形进度徽标（正常态三色棱镜 / 预警琥珀金 / 告急珊瑚红），鼠标悬停直显摘要，低额度自动气泡提醒。
 - **内置网页兜底面板**：访问本地 `http://127.0.0.1:18765` 即可使用与桌面端一致的深色仪表盘（支持 `macOS` / `Linux` 以 `--web` 模式运行）。
-- **真正零依赖 & 非侵入**：不依赖任何第三方 npm 包；严格只读 `~/.codex` 与 `~/.gemini`，Antigravity 官方同步全程通过隔离临时目录 + Win32 Job Object 执行。
+- **零 npm 依赖**：监控程序只读 `~/.codex` 和 `~/.gemini`，临时采集文件和调用日志仅写入项目目录。`agy-real.exe` 自身可能更新 `~/.gemini/antigravity-cli/` 下的缓存。
 
 ---
 
@@ -24,7 +26,7 @@
 | 平台 | 展示内容 | 数据来源 | 零配置条件 |
 | :--- | :--- | :--- | :--- |
 | **ChatGPT (Codex)** | **5 小时 & 每周官方剩余 % + 精确重置倒计时** | 优先通过 `codex app-server` (`account/rateLimits/read`) 实时获取官方配额，离线/不可用时自动回退只读 `~/.codex/sessions` 与 `archived_sessions` 最新快照 | 本机已登录 Codex 桌面端或使用过 Codex CLI 即自动识别 |
-| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 后台每 5 分钟静默隔离通过 `agy` 官方 `statusLine` 同步（零模型 Token 消耗），并支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即自动同步 |
+| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 每 5 分钟后台静默运行 `agy -p "/quota" --output-format json`，通过 Win32 Job Object 隔离，无需 ConPTY，不调用模型、不消耗模型 Token，支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即自动同步 |
 | **DeepSeek (DS)** | **官方账户总余额 / 充值余额 / 赠送余额** | 调用官方 `GET https://api.deepseek.com/user/balance` | 自动继承 Windows 环境变量 `DEEPSEEK_API_KEY` 或 `~/.deepseek/config.json`，也可在设置弹窗填写 |
 
 ---
@@ -37,7 +39,7 @@
 
 #### 方式一：通过 `npx` 一键安装（推荐）
 
-直接从 GitHub 拉取并安装到 `%LOCALAPPDATA%\ai-quota-monitor`，自动创建“开始菜单”快捷方式并启动托盘程序（再次运行同一命令即可**无损升级**，自动保留原有 `config.json` 与 `data/`）：
+直接从 GitHub 拉取并安装到 `%LOCALAPPDATA%\ai-quota-monitor`，自动创建“开始菜单”快捷方式并启动托盘程序（再次运行同一命令即可**无损升级**，自动保留原有 `config.json` 与 `data/`）： 如果安装时托盘仍在运行，请退出托盘后重新执行安装命令，再启动托盘，以便清理旧的 Antigravity 辅助文件。
 
 ```powershell
 # 前提：本机已安装 Git（如未安装可用 winget install Git.Git，或改用下方“无 Git”命令）
@@ -112,7 +114,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 
 ### 升级与隐私安全
 
-- **无损升级**：`npx` 方式重新执行安装命令（或 `git clone` 方式执行 `git pull` 后重启）即可升级程序代码，原有 `config.json` 与 `data/` 不会被覆盖。
+- **无损升级**：`npx` 方式重新执行安装命令（或 `git clone` 方式执行 `git pull` 后重启）即可升级程序代码，原有 `config.json` 与 `data/` 不会被覆盖。如果安装时托盘仍在运行，请退出托盘后重新执行安装命令，再启动托盘，以便清理旧的 Antigravity 辅助文件。
 - **隐私与边界**：仅监听 `127.0.0.1`，Key 永不在接口响应或日志中回显；跨设备归档异常与本地状态完全隔离，不破坏任何外部 CLI 配置或日志目录。
 
 ---
@@ -133,7 +135,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 | Provider | Displayed Metrics | Source | Zero-Config Support |
 | :--- | :--- | :--- | :--- |
 | **ChatGPT (Codex)** | **5-hour & Weekly remaining % + exact reset countdown** | Live `codex app-server` (`account/rateLimits/read`) query with automatic read-only fallback to `~/.codex/sessions` and `archived_sessions` | Works automatically once Codex Desktop or CLI is signed in locally |
-| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Non-blocking isolated `agy` `statusLine` sync every 5 min in background (zero model token cost) + optional cross-device archive merge | Auto-syncs once `agy` CLI is signed in |
+| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Background `agy -p "/quota" --output-format json` sync every 5 min with Win32 Job Object isolation and no ConPTY (zero model calls or tokens) + optional cross-device archive merge | Auto-syncs once `agy` CLI is signed in |
 | **DeepSeek (DS)** | **Total / Topped-up / Granted balance** | Official `GET https://api.deepseek.com/user/balance` | Auto-inherits `DEEPSEEK_API_KEY` env var (including Windows User env) or `~/.deepseek/config.json`, or configure in Settings |
 
 ---
@@ -146,7 +148,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 
 #### Option 1: One-Command `npx` Install from GitHub (Recommended)
 
-Installs runtime files into `%LOCALAPPDATA%\ai-quota-monitor`, adds a Start Menu shortcut, and starts the tray monitor immediately. Re-running upgrades in place while preserving your `config.json` and `data/`:
+Installs runtime files into `%LOCALAPPDATA%\ai-quota-monitor`, adds a Start Menu shortcut, and starts the tray monitor immediately. Re-running upgrades in place while preserving your settings and quota caches. If the tray was running during the upgrade, exit it, rerun the installer, and restart the tray to finish removing retired Antigravity helpers.
 
 ```powershell
 # Requires Git installed (or use the tarball URL below if Git is not installed)
@@ -204,7 +206,7 @@ Download the repository ZIP from GitHub, extract it to a folder (e.g. `D:\ai-quo
 
 - **1s local countdowns** with zero network or disk overhead.
 - **60s auto-poll** queries live ChatGPT official quota every 3 min (falling back to local session snapshots when unavailable), refreshes DeepSeek every 5 min, and schedules non-blocking background Antigravity official sync every 5 min (or every 2 min during active usage; never blocking UI response, and expired buckets fall back to local usage until refreshed).
-- **Manual Refresh** bypasses caches to fetch live DeepSeek balance and triggers an isolated `agy` capture inside a temporary project-local directory under Win32 Job Object supervision (`KILL_ON_JOB_CLOSE`), writing **zero** files to `~/.codex` or `~/.gemini` and never exposing raw API keys in responses or logs.
+- **Manual Refresh** fetches live DeepSeek balance and runs `agy -p "/quota" --output-format json` in a Win32 Job Object with `KILL_ON_JOB_CLOSE`. The monitor writes temporary capture files and the invocation log only inside the project directory. `agy-real.exe` may update its own caches under `~/.gemini/antigravity-cli/`. API responses and logs keep raw API keys private.
 
 ---
 

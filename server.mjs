@@ -4,6 +4,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { getCodexBilling } from './lib/codex-billing.mjs';
 import { getCodexStatus } from './lib/codex.mjs';
 import { getAntigravityStatus, syncOfficialAntigravityQuota } from './lib/antigravity.mjs';
 import { resolveDeepseekKey, getDeepseekStatus, invalidateDeepseekCache } from './lib/deepseek.mjs';
@@ -15,6 +16,31 @@ const HOST = '127.0.0.1';
 const DEFAULT_PORT = 18765;
 const VALID_DOCK_EDGES = new Set(['none', 'top', 'left', 'right']);
 const INSTANCE_TOKEN = process.env.AI_QUOTA_INSTANCE_TOKEN || crypto.randomBytes(16).toString('hex');
+
+const hotkeyModifiers = new Map(['Ctrl', 'Alt', 'Shift', 'Win'].map(mod => [mod.toLowerCase(), mod]));
+const newConfigFields = {
+  hotkey: ['Ctrl+Alt+Q', value => {
+    if (typeof value !== 'string' || value === '') return value === '' ? '' : undefined;
+    const parts = value.split('+');
+    const rawKey = parts.pop();
+    if (!/^(?:[A-Za-z0-9]|[Ff](?:[1-9]|1[0-2]))$/.test(rawKey)) return;
+    const key = rawKey.toUpperCase();
+    const mods = parts.map(mod => (/^[A-Za-z]+$/.test(mod) ? hotkeyModifiers.get(mod.toLowerCase()) : undefined));
+    if (mods.length < 1 || mods.length > 3 || mods.includes(undefined) ||
+        new Set(mods).size !== mods.length) return;
+    return [...mods, key].join('+');
+  }],
+  pillHoverOpenFlyout: [false, value => typeof value === 'boolean' ? value : undefined],
+  codexSubscriptionUsd: [20, value => Number.isFinite(value) && value >= 0 && value <= 10000 ? value : undefined],
+  subscriptionUsd: [20, value => Number.isFinite(value) && value >= 0 && value <= 10000 ? value : undefined],
+};
+
+function normalizeNewConfig(current) {
+  for (const [field, [fallback, validate]] of Object.entries(newConfigFields)) {
+    current[field] = validate(current[field]) ?? fallback;
+  }
+  return current;
+}
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -45,7 +71,7 @@ function loadConfig() {
         if (typeof dashboard?.dataDir === 'string') initial.antigravity.dataDir = dashboard.dataDir;
       } catch { /* The other application is optional. */ }
     }
-    saveConfig(initial);
+    saveConfig(normalizeNewConfig(initial));
     return initial;
   }
   const merged = { ...example, ...saved, antigravity: { ...example.antigravity, ...saved.antigravity } };
@@ -54,9 +80,10 @@ function loadConfig() {
     merged.pillDockEdge = 'none';
   }
   delete merged.autoConfigureConHost;
+  delete merged.machineAliases;
   merged.pillAutoHide = typeof merged.pillAutoHide === 'boolean' ? merged.pillAutoHide : true;
   merged.pillDockEdge = VALID_DOCK_EDGES.has(merged.pillDockEdge) ? merged.pillDockEdge : 'top';
-  return merged;
+  return normalizeNewConfig(merged);
 }
 
 let config;
@@ -96,6 +123,10 @@ async function publicConfig(current) {
     pillY: current.pillY,
     pillAutoHide: current.pillAutoHide,
     pillDockEdge: current.pillDockEdge,
+    hotkey: current.hotkey,
+    pillHoverOpenFlyout: current.pillHoverOpenFlyout,
+    codexSubscriptionUsd: current.codexSubscriptionUsd,
+    subscriptionUsd: current.subscriptionUsd,
     antigravity: {
       dataDir, mergeCrossDevice, fiveHourCapUsd, weeklyCapUsd, fiveHourResetAnchor, weeklyResetAnchor,
     },
@@ -111,19 +142,22 @@ function localIsoTimestamp() {
   return local.toISOString().slice(0, -1) + (offsetMinutes < 0 ? '-' : '+') + offsetHours + ':' + minutes;
 }
 
-async function status(force = false, officialSnapshot) {
+async function status(targets = false, officialSnapshot) {
   const current = config;
+  const force = provider => typeof targets === 'boolean' ? targets : targets[provider] === true;
   const [codex, antigravity, deepseek] = await Promise.all([
-    getCodexStatus(current, force, APP_ROOT),
+    getCodexStatus(current, force('codex'), APP_ROOT),
     getAntigravityStatus(
-      current.antigravity, force, APP_ROOT, current.antigravityOfficialPollSec, officialSnapshot,
+      { ...current.antigravity, subscriptionUsd: current.subscriptionUsd },
+      force('antigravity'), APP_ROOT, current.antigravityOfficialPollSec, officialSnapshot,
       current.codexWarnRemainingPct,
     ),
-    getDeepseekStatus(current, force),
+    getDeepseekStatus(current, force('deepseek'), APP_ROOT),
   ]);
   return {
     updatedAt: localIsoTimestamp(), pinned, hostname: os.hostname(),
-    codex, antigravity, deepseek, config: await publicConfig(current),
+    codex: { ...codex, billing: await getCodexBilling(current.codexSubscriptionUsd, antigravity.insights) },
+    antigravity, deepseek, config: await publicConfig(current),
   };
 }
 
@@ -153,6 +187,12 @@ async function readBody(request) {
 
 async function updateConfig(body) {
   const next = { ...config, antigravity: { ...config.antigravity } };
+  for (const [field, [, validate]] of Object.entries(newConfigFields)) {
+    if (!Object.hasOwn(body, field)) continue;
+    const value = validate(body[field]);
+    if (value === undefined) throw new TypeError('Invalid ' + field + '.');
+    next[field] = value;
+  }
   if (body.clearDeepseekApiKey === true) {
     next.deepseekApiKey = '';
   } else if (typeof body.deepseekApiKey === 'string' && body.deepseekApiKey.trim()) {
@@ -217,6 +257,12 @@ async function route(request, response) {
       return json(response, 200, await status());
     case 'POST /api/refresh':
       return json(response, 200, await status(true));
+    case 'POST /api/refresh/codex':
+      await readBody(request);
+      return json(response, 200, await status({ codex: true }));
+    case 'POST /api/refresh/deepseek':
+      await readBody(request);
+      return json(response, 200, await status({ deepseek: true }));
     case 'POST /api/antigravity/sync-official':
       return json(response, 200, await status(false, syncOfficialAntigravityQuota(APP_ROOT)));
     case 'POST /api/config':

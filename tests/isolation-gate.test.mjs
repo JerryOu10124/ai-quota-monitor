@@ -497,21 +497,31 @@ test('Codex does not retry a legacy CLI after ConHost delegation drifts', { skip
 test('Antigravity discards prepared capture files when ConHost recheck fails', { skip: !isWin }, async () => {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-agy-recheck-'));
   const dataDir = path.join(tmp, 'data');
+  const marker = path.join(tmp, 'launched.txt');
+  const binaryPath = path.join(tmp, 'fake.exe');
   try {
+    await fs.writeFile(path.join(tmp, 'fake.cs'), 'public class Fake { public static void Main() { System.IO.File.WriteAllText(System.Environment.GetEnvironmentVariable("AQM_M"), "launched"); } }');
+    await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      'Add-Type -TypeDefinition (Get-Content -Raw fake.cs) -OutputAssembly fake.exe -OutputType ConsoleApplication'],
+    { cwd: tmp, windowsHide: true });
+    await fs.mkdir(dataDir);
+    const file = path.join(dataDir, 'antigravity-quota.json');
+    const cache = JSON.stringify(makeAgyCache());
+    await fs.writeFile(file, cache);
     let queries = 0;
-    let preparedFiles;
+    let captureDir;
     const queryFn = async () => {
       if (++queries === 1) return conHostReply('ok');
-      const [captureDir] = await listProbeArtifacts(dataDir);
-      if (captureDir) preparedFiles = await fs.readdir(path.join(dataDir, captureDir));
+      [captureDir] = (await fs.readdir(dataDir)).filter(name => name.startsWith('tmp-capture-'));
       return conHostReply('read_failed');
     };
-    const result = await syncOfficialAntigravityQuota(tmp, ISOLATED_ENV, queryFn);
-    assert.equal(result.status, 'unavailable');
+    const result = await syncOfficialAntigravityQuota(tmp, { ...process.env, ...ISOLATED_ENV, AQM_M: marker }, queryFn, { binaryPath });
     assert.match(result.error, /Windows Console Host/);
     assert.equal(queries, 2);
-    assert.deepEqual(preparedFiles?.sort(), ['capture.cjs', 'capture.cmd', 'settings.json']);
-    assert.deepEqual(await fs.readdir(dataDir), []);
+    assert.ok(captureDir);
+    await assert.rejects(fs.stat(marker), { code: 'ENOENT' });
+    assert.equal(await fs.readFile(file, 'utf8'), cache);
+    assert.deepEqual(await fs.readdir(dataDir), ['antigravity-quota.json']);
   } finally {
     await fs.rm(tmp, { recursive: true, force: true, maxRetries: 3 });
   }

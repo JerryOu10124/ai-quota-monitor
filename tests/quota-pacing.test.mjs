@@ -6,7 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { getAntigravityStatus } from '../lib/antigravity.mjs';
-import { getCodexStatus } from '../lib/codex.mjs';
+import { getCodexStatus, resetCardExpiries } from '../lib/codex.mjs';
 import {
   computeWindowPacing, observeAntigravityPools, poolKeyForBucket, poolKeyForModel,
 } from '../lib/quota-pacing.mjs';
@@ -14,6 +14,17 @@ import {
 const HOUR = 3600_000;
 const WEEK = 168 * HOUR;
 const NOW = Date.UTC(2026, 10, 28, 6, 30);
+
+test('reset cards distinguish unknown, empty and available, excluding expired and used cards', () => {
+  const card = { status: 'available', resetType: 'codexRateLimits', expiresAt: NOW / 1000 };
+  assert.equal(resetCardExpiries(null, NOW), null);
+  assert.equal(resetCardExpiries({ availableCount: 1, credits: [] }, NOW), null);
+  assert.deepEqual(resetCardExpiries({ availableCount: 0, credits: [] }, NOW), []);
+  assert.deepEqual(resetCardExpiries({ availableCount: 3, credits: [
+    { ...card, expiresAt: card.expiresAt + 2 }, card, { ...card, status: 'used', expiresAt: card.expiresAt + 3 },
+    { ...card, expiresAt: card.expiresAt + 1 },
+  ] }, NOW), [NOW + 1000, NOW + 2000]);
+});
 const RESET = NOW + 3 * HOUR;
 const ID = 'gemini-5h';
 const historyPath = root => path.join(root, 'data', 'quota-history.json');
@@ -63,7 +74,7 @@ test('pacing status and strict ETA boundary', () => {
     status: 'idle', burnRatePctPerHour: null, etaMs: null, willExhaustBeforeReset: false,
     cycleStartMs: NOW - 2 * HOUR, estimatedCapUsd: null, estimatedRemainingUsd: null,
     estimatedCapTokens: null, estimatedRemainingTokens: null, confidence: 'unknown',
-    observedRequests: 0, observedCostUsd: 0, hasRemoteGap: false,
+    observedRequests: 0, observedCostUsd: 0, hasRemoteGap: false, series: [],
   });
   for (const options of [
     { isExpired: true }, { remainingPercent: NaN }, { resetsAt: Infinity }, { resetsAt: NOW },
@@ -249,6 +260,7 @@ test('history caps checkpoint and cycle counts and keeps pending writes', async 
     assert.equal(history.length, 64);
 
     const blockedRoot = path.join(root, 'blocked');
+    await fs.mkdir(blockedRoot);
     const rename = t.mock.method(fsSync, 'renameSync', () => { throw new Error('temporary write failure'); });
     sample(blockedRoot, 94, NOW, []);
     const retained = sample(blockedRoot, 89, NOW + 60_000, [event(NOW, 8, 80_000)]);

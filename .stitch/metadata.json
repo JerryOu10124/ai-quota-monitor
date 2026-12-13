@@ -1,0 +1,57 @@
+{
+  "projectId": "1418752506554136499",
+  "title": "AI Quota Monitor — Precision Telemetry",
+  "designSystem": {
+    "assetId": "45fac62eb75742b3abbb479ddcc6e3a0",
+    "name": "assets/45fac62eb75742b3abbb479ddcc6e3a0",
+    "sourceScreen": "projects/1418752506554136499/screens/9366777898878479794",
+    "designMdPath": ".stitch/DESIGN.md"
+  },
+  "screens": [
+    {
+      "slug": "web-dashboard",
+      "screenId": "fd7575225ef34120a92f9e84d4abffd3",
+      "name": "projects/1418752506554136499/screens/fd7575225ef34120a92f9e84d4abffd3",
+      "title": "AI Quota Monitor Dashboard",
+      "deviceType": "DESKTOP",
+      "htmlPath": ".stitch/designs/web-dashboard.html",
+      "screenshotPath": ".stitch/designs/web-dashboard.png"
+    },
+    {
+      "slug": "desktop-flyout",
+      "screenId": "73eb4370818d4830a31490800a762756",
+      "name": "projects/1418752506554136499/screens/73eb4370818d4830a31490800a762756",
+      "title": "AI Quota Monitor — 托盘浮窗与迷你胶囊",
+      "deviceType": "MOBILE",
+      "htmlPath": ".stitch/designs/desktop-flyout.html",
+      "screenshotPath": ".stitch/designs/desktop-flyout.png"
+    },
+    {
+      "slug": "palette-1-titanium-dark",
+      "screenId": "099b4bffab5a4cb9978a2807df4070b1",
+      "name": "projects/1418752506554136499/screens/099b4bffab5a4cb9978a2807df4070b1",
+      "title": "AI Quota Monitor Dashboard — Monochrome Titanium Dark",
+      "deviceType": "DESKTOP",
+      "htmlPath": ".stitch/designs/palette-1-titanium-dark.html",
+      "screenshotPath": ".stitch/designs/palette-1-titanium-dark.png"
+    },
+    {
+      "slug": "palette-2-alabaster-light",
+      "screenId": "4a7ae504286e4f79ad6c22e7c8831c80",
+      "name": "projects/1418752506554136499/screens/4a7ae504286e4f79ad6c22e7c8831c80",
+      "title": "AI Quota Monitor Dashboard — Warm Alabaster Swiss Light",
+      "deviceType": "DESKTOP",
+      "htmlPath": ".stitch/designs/palette-2-alabaster-light.html",
+      "screenshotPath": ".stitch/designs/palette-2-alabaster-light.png"
+    },
+    {
+      "slug": "palette-3-apple-slate",
+      "screenId": "20c60aa6903a44039a72251477f6e1fe",
+      "name": "projects/1418752506554136499/screens/20c60aa6903a44039a72251477f6e1fe",
+      "title": "AI Quota Monitor Dashboard — Apple Slate Studio Dark",
+      "deviceType": "DESKTOP",
+      "htmlPath": ".stitch/designs/palette-3-apple-slate.html",
+      "screenshotPath": ".stitch/designs/palette-3-apple-slate.png"
+    }
+  ]
+}

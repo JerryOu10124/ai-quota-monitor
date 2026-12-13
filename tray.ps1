@@ -27,6 +27,8 @@ using System.Threading;
 public static class QuotaTrayWin32 {
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    [DllImport("user32.dll", SetLastError = true)] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 }
 
 public static class QuotaServerLauncher {
@@ -314,11 +316,11 @@ function New-GaugeIcon([string]$State) {
     $palettes = @{
         green = @{
             Arcs = @(
-                @{ Start = -134; Sweep = 88; C1 = '#34D399'; C2 = '#10B981'; Angle = 0 },
-                @{ Start = -14;  Sweep = 88; C1 = '#38BDF8'; C2 = '#0284C7'; Angle = 120 },
-                @{ Start = 106;  Sweep = 88; C1 = '#C084FC'; C2 = '#7C3AED'; Angle = 240 }
+                @{ Start = -134; Sweep = 88; C1 = $script:ProviderColors.Cx.Text; C2 = $script:ProviderColors.Cx.Brand; Angle = 0 },
+                @{ Start = -14;  Sweep = 88; C1 = $script:ProviderColors.Ag.Text; C2 = $script:ProviderColors.Ag.Brand; Angle = 120 },
+                @{ Start = 106;  Sweep = 88; C1 = $script:ProviderColors.Ds.Text; C2 = $script:ProviderColors.Ds.Brand; Angle = 240 }
             )
-            Star1 = '#FFFFFF'; Star2 = '#BAE6FD'; Halo = '#38BDF8'; HaloAlpha = 36
+            Star1 = '#FFFFFF'; Star2 = $script:ProviderColors.Ds.Text; Halo = $script:ProviderColors.Ds.Brand; HaloAlpha = 36
         }
         amber = @{
             Arcs = @(
@@ -411,6 +413,7 @@ function Set-TrayState([string]$Color, [string]$Tip) {
     $script:NotifyIcon.Text = $Tip
 }
 
+$script:NoticeState = @{}
 function Show-TrayNotice([string]$Source, [string]$Message, [int]$Severity = 1) {
     $now = [DateTime]::UtcNow
     if ($script:LastNotice.ContainsKey($Source)) {
@@ -419,8 +422,53 @@ function Show-TrayNotice([string]$Source, [string]$Message, [int]$Severity = 1) 
         $prevSev = if ($prev -is [hashtable]) { [int]$prev.Severity } else { 1 }
         if (($now - $prevAt).TotalMinutes -lt 30 -and $Severity -le $prevSev) { return }
     }
-    $script:NotifyIcon.ShowBalloonTip(5000, 'AI Quota Monitor', $Message, [System.Windows.Forms.ToolTipIcon]::Warning)
+    $icon = if ($Severity -eq 0) { [System.Windows.Forms.ToolTipIcon]::Info } else { [System.Windows.Forms.ToolTipIcon]::Warning }
+    $script:NotifyIcon.ShowBalloonTip(4500, 'AI Quota Monitor', $Message, $icon)
     $script:LastNotice[$Source] = @{ At = $now; Severity = $Severity }
+}
+
+function Update-WindowRecoveryAlert([string]$Key, [string]$Label, $win, [double]$warnPct, [long]$nowMs) {
+    if (-not $win) { return }
+    $expired = Test-WindowExpired $win $nowMs
+    $rem = if (Test-FiniteNumber $win.remainingPercent) { [double]$win.remainingPercent } else { $null }
+    if ($expired -or $null -eq $rem) { return }
+    $curReset = if (Test-ValidTimestamp $win.resetsAt) { [long][double]$win.resetsAt } else { 0 }
+    $curSrc = if ($win.quotaSource) { [string]$win.quotaSource } else { '' }
+    $curState = if ($rem -le 10.0) { 'danger' } elseif ($rem -le $warnPct) { 'warn' } else { 'ok' }
+    if ($script:NoticeState.ContainsKey($Key)) {
+        $prev = $script:NoticeState[$Key]
+        $allowRecovery = ($prev.QuotaSource -eq $curSrc) -and ((-not $Key.StartsWith('ag')) -or $curSrc -eq 'official')
+        if ($allowRecovery -and ($prev.State -in @('warn', 'danger')) -and $curState -eq 'ok' -and $prev.ResetAt -gt 0 -and $curReset -gt 0 -and $curReset -ne $prev.ResetAt -and $rem -ge 80.0) {
+            Show-TrayNotice ($Key + '_recovery') ("$Label 配额已满血恢复 (${rem}%)") 0
+        }
+    }
+    $script:NoticeState[$Key] = @{ State = $curState; ResetAt = $curReset; QuotaSource = $curSrc }
+}
+
+function Send-ResetCardNotices($Expiries, [long]$NowMs, [string]$StatePath) {
+    if ($null -eq $Expiries) { return }
+    $sent = @()
+    if (Test-Path -LiteralPath $StatePath) {
+        $sent = @(Get-Content -LiteralPath $StatePath)
+    }
+    $pending = @()
+    $counts = @{}
+    foreach ($expiry in $Expiries) {
+        $left = [long]$expiry - $NowMs
+        if ($left -le 0 -or $left -gt 604800000) { continue }
+        $stage = if ($left -le 3600000) { '1 小时' } elseif ($left -le 86400000) { '1 天' } else { '1 周' }
+        $counts["$expiry"]++
+        $key = "$expiry/$($counts["$expiry"])/$stage"
+        if ($sent -contains $key) { continue }
+        $date = [DateTimeOffset]::FromUnixTimeMilliseconds($expiry).LocalDateTime.ToString('MM-dd HH:mm')
+        $pending += "$date 到期（剩余 $stage 以内）"
+        $sent += $key
+    }
+    if ($pending.Count) {
+        Show-TrayNotice "cards/$key" ("Codex 重置卡：" + ($pending -join '、'))
+        $sent | Where-Object { [long]($_.Split('/')[0]) -gt $NowMs } |
+            Set-Content -LiteralPath $StatePath -Encoding UTF8
+    }
 }
 
 function Update-TraySummary($Status) {
@@ -471,19 +519,21 @@ function Update-TraySummary($Status) {
             $w = $item.w
             if ($null -eq $w -or $null -eq $w.remainingPercent) { continue }
             $hasReset = Test-ValidTimestamp $w.resetsAt
-            $expired = $hasReset -and ($nowMs -ge [double]$w.resetsAt)
-            $rem = if ($expired) { 100 } else { [math]::Round([double]$w.remainingPercent) }
-            $cxParts += ("{0}:{1}%" -f $item.k, $rem)
-            if (-not $expired) {
-                if ($rem -le 10) {
-                    $color = 'red'
-                    . $setNotice 'codex' 2 0 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
-                } elseif ($rem -le $warn) {
-                    if ($color -eq 'green') { $color = 'amber' }
-                    . $setNotice 'codex' 1 9e18 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
-                }
-                . $evalPacing 'codex' ("ChatGPT $($item.k)") $w $item.thr
+            $expired = [bool]$w.isExpired -or ($hasReset -and ($nowMs -ge [double]$w.resetsAt))
+            if ($expired) {
+                $cxParts += ("{0}:待同步" -f $item.k)
+                continue
             }
+            $rem = [math]::Round([double]$w.remainingPercent)
+            $cxParts += ("{0}:{1}%" -f $item.k, $rem)
+            if ($rem -le 10) {
+                $color = 'red'
+                . $setNotice 'codex' 2 0 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+            } elseif ($rem -le $warn) {
+                if ($color -eq 'green') { $color = 'amber' }
+                . $setNotice 'codex' 1 9e18 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+            }
+            . $evalPacing 'codex' ("ChatGPT $($item.k)") $w $item.thr
         }
         if ($cxParts.Count -gt 0) {
             $lines += ('GPT ' + ($cxParts -join ' '))
@@ -544,24 +594,62 @@ function Update-TraySummary($Status) {
     }
 
     Set-TrayState $color ($lines -join "`n")
+    if ($cx -and $cx.status -eq 'ok') {
+        Update-WindowRecoveryAlert 'cx5' 'Codex 5h' $cx.primary $warn $nowMs
+        Update-WindowRecoveryAlert 'cxw' 'Codex 周' $cx.secondary $warn $nowMs
+    }
+    if ($ag -and $ag.status -eq 'ok') {
+        Update-WindowRecoveryAlert 'ag5' 'Gemini 5h' $ag.fiveHour $warn $nowMs
+        Update-WindowRecoveryAlert 'agw' 'Gemini 周' $ag.weekly $warn $nowMs
+    }
     foreach ($n in $notices.GetEnumerator()) { Show-TrayNotice $n.Key $n.Value.Message $n.Value.Severity }
+    try {
+        Send-ResetCardNotices $Status.codex.resetCardExpiries $nowMs (Join-Path $PSScriptRoot 'data\reset-card-notices.txt')
+    } catch { Write-TrayLog 'Unable to process Codex reset card reminders.' }
 }
 
 $script:HttpClient = New-Object System.Net.Http.HttpClient
 $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(25)
+$script:RequestEpoch = 0
+$script:ActiveRequestEpoch = 0
+$script:PendingRefreshQueue = New-Object 'System.Collections.Generic.List[string]'
 
-function Start-AsyncStatusFetch([bool]$ForceRefresh) {
+function Enqueue-PendingRefresh([string]$Target) {
+    if ($Target -eq 'all') {
+        $script:PendingRefreshQueue.Clear()
+        $script:PendingRefreshQueue.Add('all')
+        return
+    }
+    if ($script:PendingRefreshQueue.Contains('all') -or $script:PendingRefreshQueue.Contains($Target)) { return }
+    $script:PendingRefreshQueue.Add($Target)
+}
+
+function Start-AsyncStatusFetch {
+    param(
+        [bool]$ForceRefresh = $false,
+        [string]$Target = ''
+    )
     if (-not $script:ServerVerified) { return }
+    $resolvedTarget = if ($Target) { $Target } elseif ($ForceRefresh) { 'all' } else { 'poll' }
     if ($script:ActiveHttpTask) {
-        if ($ForceRefresh) { $script:PendingForceRefresh = $true }
+        if ($resolvedTarget -ne 'poll') { Enqueue-PendingRefresh $resolvedTarget }
         return
     }
     $req = $null
     try {
-        $url = if ($ForceRefresh) { "$baseUrl/api/refresh" } else { "$baseUrl/api/status" }
-        $method = if ($ForceRefresh) { [System.Net.Http.HttpMethod]::Post } else { [System.Net.Http.HttpMethod]::Get }
+        $script:RequestEpoch++
+        $script:ActiveRequestEpoch = $script:RequestEpoch
+        $url = switch ($resolvedTarget) {
+            'all'         { "$baseUrl/api/refresh" }
+            'codex'       { "$baseUrl/api/refresh/codex" }
+            'antigravity' { "$baseUrl/api/antigravity/sync-official" }
+            'deepseek'    { "$baseUrl/api/refresh/deepseek" }
+            default       { "$baseUrl/api/status" }
+        }
+        $isPost = ($resolvedTarget -ne 'poll')
+        $method = if ($isPost) { [System.Net.Http.HttpMethod]::Post } else { [System.Net.Http.HttpMethod]::Get }
         $req = New-Object System.Net.Http.HttpRequestMessage($method, $url)
-        if ($ForceRefresh) {
+        if ($isPost) {
             $req.Content = New-Object System.Net.Http.StringContent('{}', [System.Text.Encoding]::UTF8, 'application/json')
         }
         $script:ActiveHttpTask = $script:HttpClient.SendAsync($req)
@@ -577,15 +665,228 @@ function Start-AsyncStatusFetch([bool]$ForceRefresh) {
     }
 }
 
+function Convert-HotkeyString([string]$Hotkey) {
+    if ([string]::IsNullOrWhiteSpace($Hotkey)) { return $null }
+    $parts = $Hotkey.Trim().Split('+')
+    if ($parts.Count -lt 2 -or $parts.Count -gt 4) { return $null }
+    [uint32]$mods = 0x4000 # MOD_NOREPEAT
+    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    for ($i = 0; $i -lt ($parts.Count - 1); $i++) {
+        $m = $parts[$i]
+        if (-not $seen.Add($m)) { return $null }
+        switch -Regex ($m) {
+            '^Ctrl$'  { $mods = $mods -bor 0x0002 }
+            '^Alt$'   { $mods = $mods -bor 0x0001 }
+            '^Shift$' { $mods = $mods -bor 0x0004 }
+            '^Win$'   { $mods = $mods -bor 0x0008 }
+            default   { return $null }
+        }
+    }
+    $keyToken = $parts[$parts.Count - 1].ToUpperInvariant()
+    [uint32]$vk = 0
+    if ($keyToken -match '^[A-Z0-9]$') {
+        $vk = [uint32][char]$keyToken[0]
+    } elseif ($keyToken -match '^F([1-9]|1[0-2])$') {
+        $vk = [uint32](0x70 + [int]$Matches[1] - 1)
+    } else {
+        return $null
+    }
+    return @{ Mods = $mods; Vk = $vk; Normalized = $Hotkey.Trim() }
+}
+
+$script:HotkeyId = 0x514D
+$script:HotkeyRegistered = $false
+$script:CurrentHotkeyText = $null
+$script:HotkeyStatusText = ''
+$script:HotkeyHwnd = [IntPtr]::Zero
+$script:HotkeySource = $null
+$script:HotkeyHook = $null
+
+function Unregister-GlobalHotkey {
+    if ($script:HotkeyRegistered -and $script:HotkeyHwnd -ne [IntPtr]::Zero) {
+        try { [void][QuotaTrayWin32]::UnregisterHotKey($script:HotkeyHwnd, $script:HotkeyId) } catch { }
+    }
+    $script:HotkeyRegistered = $false
+}
+
+function Apply-GlobalHotkey([string]$HotkeyText) {
+    $norm = if ($null -eq $HotkeyText) { '' } else { $HotkeyText.Trim() }
+    if ($norm -eq $script:CurrentHotkeyText -and (($norm -eq '') -or $script:HotkeyRegistered)) { return }
+    Unregister-GlobalHotkey
+    if ([string]::IsNullOrEmpty($norm)) {
+        $script:CurrentHotkeyText = ''
+        $script:HotkeyStatusText = '全局热键已禁用'
+        return
+    }
+    $parsed = Convert-HotkeyString $norm
+    if (-not $parsed) {
+        $script:HotkeyStatusText = "热键格式无效: $norm"
+        return
+    }
+    if ($script:HotkeyHwnd -eq [IntPtr]::Zero -and $script:FlyoutWin) {
+        try {
+            $helper = New-Object System.Windows.Interop.WindowInteropHelper($script:FlyoutWin)
+            $script:HotkeyHwnd = $helper.EnsureHandle()
+            $script:HotkeySource = [System.Windows.Interop.HwndSource]::FromHwnd($script:HotkeyHwnd)
+            if ($script:HotkeySource -and -not $script:HotkeyHook) {
+                $script:HotkeyHook = [System.Windows.Interop.HwndSourceHook]{
+                    param($hwnd, $msg, $wParam, $lParam, [ref]$handled)
+                    if ($msg -eq 0x0312 -and $wParam.ToInt32() -eq $script:HotkeyId) {
+                        $handled.Value = $true
+                        Show-FlyoutWindow -Toggle
+                    }
+                    return [IntPtr]::Zero
+                }
+                $script:HotkeySource.AddHook($script:HotkeyHook)
+            }
+        } catch {
+            Write-TrayLog "Hotkey EnsureHandle failed: $($_.Exception.Message)"
+        }
+    }
+    if ($script:HotkeyHwnd -eq [IntPtr]::Zero) {
+        $script:HotkeyStatusText = '窗口句柄未就绪'
+        return
+    }
+    if ([QuotaTrayWin32]::RegisterHotKey($script:HotkeyHwnd, $script:HotkeyId, $parsed.Mods, $parsed.Vk)) {
+        $script:HotkeyRegistered = $true
+        $script:CurrentHotkeyText = $norm
+        $script:HotkeyStatusText = "热键已激活 ($norm)"
+    } else {
+        $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+        $script:HotkeyRegistered = $false
+        $script:CurrentHotkeyText = $norm
+        $script:HotkeyStatusText = "热键冲突或被占用 ($norm, err=$err)"
+        Write-TrayLog "RegisterHotKey failed for $norm (Win32=$err)"
+    }
+}
+
+function Copy-QuotaSummary {
+    $st = $script:LatestStatus
+    if (-not $st) { return $false }
+    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $lines = @('[AI 配额实况]')
+    if ($st.codex -and $st.codex.status -eq 'ok') {
+        $p5 = if ($st.codex.primary -and (Test-FiniteNumber $st.codex.primary.remainingPercent) -and -not (Test-WindowExpired $st.codex.primary $nowMs)) { "$([math]::Round([double]$st.codex.primary.remainingPercent))%" } else { '待同步' }
+        $pw = if ($st.codex.secondary -and (Test-FiniteNumber $st.codex.secondary.remainingPercent) -and -not (Test-WindowExpired $st.codex.secondary $nowMs)) { "$([math]::Round([double]$st.codex.secondary.remainingPercent))%" } else { '待同步' }
+        $lines += "- Codex: 5h $p5 | 周 $pw"
+    }
+    if ($st.antigravity -and $st.antigravity.status -eq 'ok') {
+        $g5 = if ($st.antigravity.fiveHour -and (Test-FiniteNumber $st.antigravity.fiveHour.remainingPercent) -and -not (Test-WindowExpired $st.antigravity.fiveHour $nowMs)) { "$($st.antigravity.fiveHour.remainingPercent)%" } else { '--' }
+        $gw = if ($st.antigravity.weekly -and (Test-FiniteNumber $st.antigravity.weekly.remainingPercent) -and -not (Test-WindowExpired $st.antigravity.weekly $nowMs)) { "$($st.antigravity.weekly.remainingPercent)%" } else { '--' }
+        $lines += "- Antigravity Gemini: 5h $g5 | 周 $gw"
+        $tpw = if ($st.antigravity.thirdParty) { $st.antigravity.thirdParty.weekly } else { $null }
+        if ($tpw -and (Test-FiniteNumber $tpw.remainingPercent)) {
+            $lines += "- Antigravity 3P 周池: $($tpw.remainingPercent)%"
+        }
+    }
+    if ($st.deepseek -and $st.deepseek.status -eq 'ok' -and $st.deepseek.balances -and $st.deepseek.balances.Count -gt 0) {
+        $b = $st.deepseek.balances | Where-Object { $_.currency -eq 'CNY' } | Select-Object -First 1
+        if (-not $b) { $b = $st.deepseek.balances[0] }
+        $sym = if ($b.currency -eq 'USD') { '$' } else { '¥' }
+        $days = if ($st.deepseek.insights -and (Test-FiniteNumber $st.deepseek.insights.estimatedDaysLeft)) { " (约可用 $($st.deepseek.insights.estimatedDaysLeft) 天)" } else { '' }
+        $lines += ("- DeepSeek: $sym{0:0.00}$days" -f [double]$b.totalBalance)
+    }
+    $text = $lines -join "`r`n"
+    $ok = $false
+    for ($i = 0; $i -lt 3; $i++) {
+        try {
+            [System.Windows.Clipboard]::SetText($text)
+            $ok = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 40
+        }
+    }
+    $btn = if ($script:FlyoutWin) { $script:FlyoutWin.FindName('BtnCopy') } else { $null }
+    if ($btn) {
+        $btn.ToolTip = if ($ok) { '已复制到剪贴板' } else { '剪贴板正被占用，复制失败' }
+    }
+    $pCopy = if ($script:PillWin) { $script:PillWin.FindName('BtnPillCopy') } else { $null }
+    Set-WpfCopyFeedback $script:FlyoutWin $script:PillWin $(if ($ok) { 'ok' } else { 'fail' })
+    if ($btn -or $pCopy) {
+        if ($script:CopyFeedbackTimer) { $script:CopyFeedbackTimer.Stop() }
+        $script:CopyFeedbackTimer = New-Object System.Windows.Threading.DispatcherTimer
+        $script:CopyFeedbackTimer.Interval = [TimeSpan]::FromMilliseconds(1400)
+        $script:CopyFeedbackTimer.add_Tick({
+            param($s, $ev)
+            $s.Stop()
+            if ($script:FlyoutWin) {
+                $fb = $script:FlyoutWin.FindName('BtnCopy')
+                if ($fb) { $fb.ToolTip = '复制当前配额状态摘要' }
+            }
+            Set-WpfCopyFeedback $script:FlyoutWin $script:PillWin 'idle'
+        })
+        $script:CopyFeedbackTimer.Start()
+    }
+    return $ok
+}
+
+function Apply-StatusPayload($st) {
+    $script:IsOffline = $false
+    $script:LatestStatus = $st
+    if ($st.config -and $st.config.refreshIntervalSec -and $pollTimer) {
+        $sec = [math]::Max(15, [int]$st.config.refreshIntervalSec)
+        if ($pollTimer.Interval.TotalSeconds -ne $sec) {
+            $pollTimer.Interval = [TimeSpan]::FromSeconds($sec)
+        }
+    }
+    if ($st.config) {
+        if ($null -ne $st.config.pillHoverOpenFlyout) {
+            $script:PillHoverOpenFlyout = [bool]$st.config.pillHoverOpenFlyout
+        }
+        $hk = if ($null -ne $st.config.hotkey) { [string]$st.config.hotkey } else { 'Ctrl+Alt+Q' }
+        Apply-GlobalHotkey $hk
+    }
+    if (-not $script:ConfigAppliedOnce -and $st.config) {
+        $script:ConfigAppliedOnce = $true
+        $script:FlyoutPinned = if ($null -ne $st.config.flyoutPinned) { [bool]$st.config.flyoutPinned } else { $true }
+        $script:FlyoutWin.Topmost = $script:FlyoutPinned
+        if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
+        if (-not $script:AutoHideChangedByUser) {
+            $script:PillAutoHide = if ($null -ne $st.config.pillAutoHide) { [bool]$st.config.pillAutoHide } else { $true }
+        }
+        if (-not $script:DockChangedByUser) {
+            $script:PillDockEdge = if ($st.config.pillDockEdge -in @('none', 'top', 'left', 'right')) { $st.config.pillDockEdge } else { 'top' }
+            $script:PillAnchor = [double]::NaN
+            if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
+                $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
+                $psz = Get-PillSize $script:PillWin
+                if (Test-PointVisibleOnAnyScreen $px $py $psz[0] $psz[1] $script:PillWin) {
+                    $script:PillWin.Left = $px
+                    $script:PillWin.Top = $py
+                    if ($script:PillDockEdge -eq 'top') { $script:PillAnchor = $px + ($psz[0] / 2.0) }
+                    elseif ($script:PillDockEdge -in @('left', 'right')) { $script:PillAnchor = $py + ($psz[1] / 2.0) }
+                }
+            }
+        }
+        if (-not $script:PillToggledByUser) {
+            $script:PillEnabled = ($st.config.uiMode -eq 'pill')
+        }
+        if ($script:PillEnabled) {
+            Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none' -and -not $script:FlyoutWin.IsVisible)
+        } else {
+            Hide-PillWindow
+        }
+        Update-PillMenuChecks
+        if ($script:FlyoutWin.IsVisible) {
+            Position-FlyoutWindow $script:FlyoutWin $script:PillWin
+        }
+    }
+    Update-WpfViews $script:FlyoutWin $script:PillWin $st
+    Update-TraySummary $st
+}
+
 function Poll-AsyncResult {
     if (-not $script:ActiveHttpTask) { return }
     if (-not $script:ActiveHttpTask.IsCompleted) { return }
     $task = $script:ActiveHttpTask
     $req = $script:ActiveHttpReq
+    $epoch = $script:ActiveRequestEpoch
     $script:ActiveHttpTask = $null
     $script:ActiveHttpReq = $null
     $resp = $null
     try {
+        if ($epoch -lt $script:RequestEpoch) { return }
         if ($task.IsFaulted -or $task.IsCanceled) {
             Write-TrayLog 'HTTP task faulted'
             $script:IsOffline = $true
@@ -604,52 +905,7 @@ function Poll-AsyncResult {
         $bytes = $resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
         $jsonText = [System.Text.Encoding]::UTF8.GetString($bytes)
         $st = $jsonText | ConvertFrom-Json
-        $script:IsOffline = $false
-        $script:LatestStatus = $st
-
-        if ($st.config -and $st.config.refreshIntervalSec -and $pollTimer) {
-            $sec = [math]::Max(15, [int]$st.config.refreshIntervalSec)
-            if ($pollTimer.Interval.TotalSeconds -ne $sec) {
-                $pollTimer.Interval = [TimeSpan]::FromSeconds($sec)
-            }
-        }
-
-        if (-not $script:ConfigAppliedOnce -and $st.config) {
-            $script:ConfigAppliedOnce = $true
-            $script:FlyoutPinned = if ($null -ne $st.config.flyoutPinned) { [bool]$st.config.flyoutPinned } else { $true }
-            $script:FlyoutWin.Topmost = $script:FlyoutPinned
-            if ($script:PinMenuItem) { $script:PinMenuItem.Checked = $script:FlyoutPinned }
-            if (-not $script:AutoHideChangedByUser) {
-                $script:PillAutoHide = if ($null -ne $st.config.pillAutoHide) { [bool]$st.config.pillAutoHide } else { $true }
-            }
-            if (-not $script:DockChangedByUser) {
-                $script:PillDockEdge = if ($st.config.pillDockEdge -in @('none', 'top', 'left', 'right')) { $st.config.pillDockEdge } else { 'top' }
-                $script:PillAnchor = [double]::NaN
-                if ($null -ne $st.config.pillX -and $null -ne $st.config.pillY) {
-                    $px = [double]$st.config.pillX; $py = [double]$st.config.pillY
-                    if (Test-PointVisibleOnAnyScreen $px $py 342 65 $script:PillWin) {
-                        $script:PillWin.Left = $px
-                        $script:PillWin.Top = $py
-                        if ($script:PillDockEdge -eq 'top') { $script:PillAnchor = $px + 171.0 }
-                        elseif ($script:PillDockEdge -in @('left', 'right')) { $script:PillAnchor = $py + 28.5 }
-                    }
-                }
-            }
-            if (-not $script:PillToggledByUser) {
-                $script:PillEnabled = ($st.config.uiMode -eq 'pill')
-            }
-            if ($script:PillEnabled) {
-                Show-PillWindow -InitialCollapsed ($script:PillAutoHide -and $script:PillDockEdge -ne 'none' -and -not $script:FlyoutWin.IsVisible)
-            } else {
-                Hide-PillWindow
-            }
-            Update-PillMenuChecks
-            if ($script:FlyoutWin.IsVisible) {
-                Position-FlyoutWindow $script:FlyoutWin $script:PillWin
-            }
-        }
-        Update-WpfViews $script:FlyoutWin $script:PillWin $st
-        Update-TraySummary $st
+        Apply-StatusPayload $st
     } catch {
         Write-TrayLog "Poll-AsyncResult failed: $($_.Exception.Message)"
         $script:IsOffline = $true
@@ -658,9 +914,10 @@ function Poll-AsyncResult {
     } finally {
         if ($resp) { $resp.Dispose() }
         if ($req) { $req.Dispose() }
-        if ($script:PendingForceRefresh) {
-            $script:PendingForceRefresh = $false
-            Start-AsyncStatusFetch -ForceRefresh $true
+        if ($script:PendingRefreshQueue.Count -gt 0) {
+            $nextTarget = $script:PendingRefreshQueue[0]
+            $script:PendingRefreshQueue.RemoveAt(0)
+            Start-AsyncStatusFetch -Target $nextTarget
         }
     }
 }
@@ -679,7 +936,64 @@ function Save-UiPrefsAsync([hashtable]$Patch) {
     } catch { }
 }
 
-function Show-FlyoutWindow([switch]$Toggle) {
+$script:IslandSeen = @{}
+$script:IslandUntil = 0
+
+function Close-IslandNotice {
+    $script:IslandUntil = 0
+    $script:PillWin.FindName('IslandNotice').Visibility = 'Collapsed'
+    Request-PillAutoCollapse
+}
+
+function Update-IslandNotice($status, [long]$nowMs) {
+    $pill = $script:PillWin
+    if (-not $pill -or -not $status -or $script:IsOffline -or $script:WpfIsOffline) {
+        if ($script:IslandUntil) { Close-IslandNotice }
+        return
+    }
+    $risks = @(Get-IslandRisks $status $nowMs | Sort-Object @{Expression='Level';Descending=$true}, Eta)
+    $next = @{}
+    $show = $null
+    foreach ($risk in $risks) {
+        $prev = $script:IslandSeen[$risk.Id]
+        $fresh = -not $prev -or $prev.Cycle -ne $risk.Cycle -or $risk.Level -gt $prev.Level
+        if ($fresh -and -not $show) { $show = $risk }
+        $next[$risk.Id] = if ($fresh) { $risk } else { $prev }
+        if ($risk.Id -eq $script:IslandCurrent -and $script:IslandUntil) {
+            $pill.FindName('IslandMessage').Text = $risk.Text
+        }
+    }
+    $script:IslandSeen = $next
+    foreach ($id in 'Cx','Ag','Ds') {
+        $active = $risks | Where-Object { $_.Id.StartsWith($id) } | Select-Object -First 1
+        $marker = $pill.FindName("Risk$id")
+        $marker.Visibility = if ($active) { 'Visible' } else { 'Hidden' }
+        $marker.ToolTip = $active.Text
+        $color = if (-not $active) { $script:ProviderColors[$id].Mark } elseif ($active.Level -gt 1) { '#FF918B' } else { '#FFD094' }
+        $marker.Background = Convert-HexBrush $color
+        $pill.FindName("PillLed$id").Background = $marker.Background
+    }
+    if ($script:IslandUntil -and ($nowMs -ge $script:IslandUntil -or -not $next.ContainsKey($script:IslandCurrent))) {
+        Close-IslandNotice
+    }
+    if (-not $show -or -not $pill.IsVisible -or $script:FlyoutWin.IsVisible -or $script:SettingsOpen -or
+        $script:IsDraggingPill -or $pill.ContextMenu.IsOpen) { return }
+    $script:IslandCurrent = $show.Id
+    $script:IslandUntil = $nowMs + 5000
+    Stop-PillHideTimer
+    $pill.FindName('IslandMessage').Text = $show.Text
+    $notice = $pill.FindName('IslandNotice')
+    $notice.Visibility = 'Visible'
+    $script:PillCollapsed = $false
+    Set-PillVisualState $pill $script:PillDockEdge $false $script:PillAnchor
+    Show-QuotaTransition $notice -Unfold
+}
+
+function Show-FlyoutWindow {
+    param(
+        [switch]$Toggle,
+        [switch]$NoActivate
+    )
     if ($Toggle -and $script:FlyoutWin.IsVisible) {
         $script:FlyoutWin.Hide()
         return
@@ -688,18 +1002,23 @@ function Show-FlyoutWindow([switch]$Toggle) {
         Expand-PillIfDocked
     }
     $script:FlyoutWin.Topmost = $script:FlyoutPinned
+    $script:FlyoutWin.ShowActivated = (-not $NoActivate)
     if (-not $script:FlyoutWin.IsVisible) {
+        if ($script:IslandUntil) { Close-IslandNotice }
         $script:FlyoutWin.Show()
+        Show-QuotaTransition $script:FlyoutWin.FindName('PanelBody')
     }
     $script:FlyoutWin.UpdateLayout()
     Position-FlyoutWindow $script:FlyoutWin $script:PillWin
     if ($script:IsOffline) { Update-WpfOffline $script:FlyoutWin $script:PillWin }
     elseif ($script:LatestStatus) { Update-WpfViews $script:FlyoutWin $script:PillWin $script:LatestStatus }
-    $script:FlyoutWin.Activate() | Out-Null
-    try {
-        $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($script:FlyoutWin)).Handle
-        if ($hwnd -ne [IntPtr]::Zero) { [void][QuotaTrayWin32]::SetForegroundWindow($hwnd) }
-    } catch { }
+    if (-not $NoActivate) {
+        $script:FlyoutWin.Activate() | Out-Null
+        try {
+            $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($script:FlyoutWin)).Handle
+            if ($hwnd -ne [IntPtr]::Zero) { [void][QuotaTrayWin32]::SetForegroundWindow($hwnd) }
+        } catch { }
+    }
 }
 
 function Stop-PillHideTimer {
@@ -731,6 +1050,7 @@ function Expand-PillIfDocked {
 
 function Request-PillAutoCollapse {
     Stop-PillHideTimer
+    if ($script:IslandUntil) { return }
     if (-not $script:PillHideTimer -or -not $script:PillWin -or -not $script:PillWin.IsVisible) { return }
     if (-not $script:PillAutoHide -or $script:PillDockEdge -eq 'none' -or $script:IsDraggingPill) { return }
     if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) { return }
@@ -781,8 +1101,8 @@ function Show-PillWindow([switch]$InitialCollapsed) {
     }
     if (-not $hasValidPos) {
         if ($script:PillDockEdge -eq 'none') {
-            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - 356)
-            $script:PillWin.Top  = [math]::Max($wa.Top + 12,  $wa.Bottom - 76)
+            $script:PillWin.Left = [math]::Max($wa.Left + 12, $wa.Right - $curW - 14)
+            $script:PillWin.Top  = [math]::Max($wa.Top + 12,  $wa.Bottom - $curH - 14)
         } else {
             $script:PillAnchor = if ($script:PillDockEdge -eq 'top') { $wa.Left + $wa.Width / 2.0 } else { $wa.Top + $wa.Height / 2.0 }
         }
@@ -805,6 +1125,7 @@ function Show-PillWindow([switch]$InitialCollapsed) {
 }
 
 function Hide-PillWindow {
+    if ($script:IslandUntil) { Close-IslandNotice }
     Stop-PillHideTimer
     $script:PillEnabled = $false
     $script:PillCollapsed = $false
@@ -857,6 +1178,10 @@ $script:PillCollapsed = $false
 $script:PillAnchor = [double]::NaN
 $script:IsDraggingPill = $false
 $script:PillHideTimer = $null
+$script:PillHoverOpenFlyout = $false
+$script:PillHoverOpenTimer = $null
+$script:PillHoverCloseTimer = $null
+$script:OpenedByHover = $false
 $script:PillAutoHideItem = $null
 $script:TrayAutoHideItem = $null
 
@@ -897,6 +1222,31 @@ try {
 
     $script:FlyoutWin = New-FlyoutWindow
     $script:PillWin = New-PillWindow
+    try { Apply-GlobalHotkey 'Ctrl+Alt+Q' } catch { Write-TrayLog ("Initial hotkey setup note: " + $_.Exception.Message) }
+
+    $script:PillHoverOpenTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:PillHoverOpenTimer.Interval = [TimeSpan]::FromMilliseconds(260)
+    $script:PillHoverOpenTimer.add_Tick({
+        $script:PillHoverOpenTimer.Stop()
+        if (-not $script:PillHoverOpenFlyout -or $script:IsDraggingPill -or $script:SettingsOpen -or $script:IslandUntil) { return }
+        if ($script:PillWin -and $script:PillWin.IsMouseOver -and -not $script:FlyoutWin.IsVisible) {
+            $script:OpenedByHover = $true
+            Show-FlyoutWindow -NoActivate
+        }
+    })
+
+    $script:PillHoverCloseTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $script:PillHoverCloseTimer.Interval = [TimeSpan]::FromMilliseconds(280)
+    $script:PillHoverCloseTimer.add_Tick({
+        $script:PillHoverCloseTimer.Stop()
+        if (-not $script:OpenedByHover) { return }
+        if ($script:PillWin -and $script:PillWin.IsMouseOver) { return }
+        if ($script:FlyoutWin -and $script:FlyoutWin.IsMouseOver) { return }
+        if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) {
+            $script:OpenedByHover = $false
+            $script:FlyoutWin.Hide()
+        }
+    })
 
     $script:PillHideTimer = New-Object System.Windows.Threading.DispatcherTimer
     $script:PillHideTimer.Interval = [TimeSpan]::FromMilliseconds(450)
@@ -907,6 +1257,7 @@ try {
         if ($script:PillWin.IsMouseOver) { return }
         if ($script:FlyoutWin -and $script:FlyoutWin.IsVisible) { return }
         if ($script:PillWin.ContextMenu -and $script:PillWin.ContextMenu.IsOpen) { return }
+        Set-PillHoverState $script:PillWin $false $script:PillDockEdge $script:PillAnchor
         $script:PillAnchor = Get-CurrentPillAnchor
         Set-PillVisualState $script:PillWin $script:PillDockEdge $true $script:PillAnchor
         $script:PillCollapsed = $true
@@ -918,8 +1269,16 @@ try {
     })
     $script:FlyoutWin.add_IsVisibleChanged({
         if (-not $script:FlyoutWin.IsVisible) {
+            $script:FlyoutWin.FindName('MorePanel').Visibility = 'Collapsed'
+            $script:OpenedByHover = $false
             Request-PillAutoCollapse
         }
+    })
+    $script:FlyoutWin.add_MouseEnter({
+        if ($script:PillHoverCloseTimer) { $script:PillHoverCloseTimer.Stop() }
+    })
+    $script:FlyoutWin.add_MouseLeave({
+        if ($script:OpenedByHover -and $script:PillHoverCloseTimer) { $script:PillHoverCloseTimer.Start() }
     })
     $script:PillWin.add_Closing({
         param($s, $e)
@@ -927,17 +1286,104 @@ try {
     })
     $script:FlyoutWin.add_KeyDown({
         param($s, $e)
-        if ($e.Key -eq [System.Windows.Input.Key]::Escape) { $script:FlyoutWin.Hide() }
+        if ($e.Key -eq [System.Windows.Input.Key]::Escape) {
+            $menu = $s.FindName('MorePanel')
+            if ($menu.IsVisible) { $menu.Visibility = 'Collapsed'; [void]$s.FindName('More').Focus() }
+            else { $s.Hide() }
+        }
     })
+    $script:FlyoutWin.FindName('More').add_Click({
+        $menu = $script:FlyoutWin.FindName('MorePanel')
+        $menu.Visibility = if ($menu.IsVisible) { 'Collapsed' } else { 'Visible' }
+        if ($menu.IsVisible) { Show-QuotaTransition $menu; [void]$script:FlyoutWin.FindName('BtnCopy').Focus() }
+    })
+    $script:FlyoutWin.add_PreviewMouseDown({
+        $menu = $script:FlyoutWin.FindName('MorePanel')
+        if ($menu.IsVisible -and -not $menu.IsMouseOver -and -not $script:FlyoutWin.FindName('More').IsMouseOver) {
+            $menu.Visibility = 'Collapsed'
+        }
+    })
+    foreach ($name in 'BtnCopy','BtnPin','BtnPill','BtnSettings','BtnClose') {
+        $script:FlyoutWin.FindName($name).add_Click({ $script:FlyoutWin.FindName('MorePanel').Visibility = 'Collapsed' })
+    }
+    $script:FlyoutWin.FindName('ToggleAll').Tag = 'All'
+    foreach ($name in 'CxToggle','AgToggle','DsToggle','ToggleAll') {
+        $script:FlyoutWin.FindName($name).add_Click({
+            param($button,$e)
+            Set-QuotaDetails $script:FlyoutWin $button.Tag
+            Position-FlyoutWindow $script:FlyoutWin $script:PillWin
+        })
+    }
+    $script:PillWin.FindName('IslandNotice').add_Click({
+        $script:OpenedByHover = $false
+        $win = $script:FlyoutWin
+        if ($script:IslandCurrent -eq 'Ds') {
+            Set-FlyoutActiveTab $win monitor
+            if ($win.FindName('DsDetails').Visibility -eq 'Collapsed') { Set-QuotaDetails $win Ds }
+        } else {
+            $pool = $win.FindName($script:IslandCurrent + 'AlertWrap').Tag
+            Set-TrendsSelectedPool $win $pool
+            Set-FlyoutActiveTab $win trends
+        }
+        Show-FlyoutWindow
+        if ($script:IslandCurrent -eq 'Ds') { $win.FindName('DsDetails').BringIntoView() }
+    })
+    foreach ($name in 'Cx5hAlertWrap','CxWkAlertWrap','Ag5hAlertWrap','AgWkAlertWrap') {
+        $script:FlyoutWin.FindName($name).add_Click({
+            param($button,$e)
+            $win = $script:FlyoutWin
+            Set-TrendsSelectedPool $win $button.Tag
+            Set-FlyoutActiveTab $win trends
+            Update-BurnDownChart $win $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
+            Position-FlyoutWindow $win $script:PillWin
+            [void]$win.FindName('TabTrends').Focus()
+        })
+    }
     $script:FlyoutWin.FindName('HeaderBar').add_MouseLeftButtonDown({
         param($s, $e)
+        if ($e.OriginalSource -is [System.Windows.Controls.Button]) { return }
         if ($e.ButtonState -eq [System.Windows.Input.MouseButtonState]::Pressed) {
             try { $script:FlyoutWin.DragMove() } catch { }
         }
     })
+    $script:FlyoutWin.FindName('TabMonitor').add_Click({ Set-FlyoutActiveTab $script:FlyoutWin 'monitor' })
+    $script:FlyoutWin.FindName('TabTrends').add_Click({ Set-FlyoutActiveTab $script:FlyoutWin 'trends' })
+    $script:FlyoutWin.FindName('TabBilling').add_Click({ Set-FlyoutActiveTab $script:FlyoutWin 'billing' })
+    foreach ($name in 'TabMonitor','TabTrends','TabBilling') {
+        $script:FlyoutWin.FindName($name).add_Click({ Position-FlyoutWindow $script:FlyoutWin $script:PillWin })
+    }
+    $script:FlyoutWin.FindName('PoolBtnAgWk').add_Click({
+        Set-TrendsSelectedPool $script:FlyoutWin 'gemini-weekly'
+        if ($script:LatestStatus) { Update-BurnDownChart $script:FlyoutWin $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
+    })
+    $script:FlyoutWin.FindName('PoolBtnAg5h').add_Click({
+        Set-TrendsSelectedPool $script:FlyoutWin 'gemini-5h'
+        if ($script:LatestStatus) { Update-BurnDownChart $script:FlyoutWin $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
+    })
+    $script:FlyoutWin.FindName('PoolBtnCx5h').add_Click({
+        Set-TrendsSelectedPool $script:FlyoutWin 'codex-5h'
+        if ($script:LatestStatus) { Update-BurnDownChart $script:FlyoutWin $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
+    })
+    $script:FlyoutWin.FindName('PoolBtnCxWk').add_Click({
+        Set-TrendsSelectedPool $script:FlyoutWin 'codex-weekly'
+        if ($script:LatestStatus) { Update-BurnDownChart $script:FlyoutWin $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) }
+    })
+    $script:FlyoutWin.FindName('BtnCopy').add_Click({ [void](Copy-QuotaSummary) })
     $script:FlyoutWin.FindName('BtnRefresh').add_Click({
         $script:FlyoutWin.FindName('UpdatedText').Text = '正在同步...'
-        Start-AsyncStatusFetch -ForceRefresh $true
+        Start-AsyncStatusFetch -Target 'all'
+    })
+    $script:FlyoutWin.FindName('BtnRefreshCodex').add_Click({
+        $script:FlyoutWin.FindName('UpdatedText').Text = '同步 Codex...'
+        Start-AsyncStatusFetch -Target 'codex'
+    })
+    $script:FlyoutWin.FindName('BtnSyncAg').add_Click({
+        $script:FlyoutWin.FindName('UpdatedText').Text = '同步官方...'
+        Start-AsyncStatusFetch -Target 'antigravity'
+    })
+    $script:FlyoutWin.FindName('BtnRefreshDs').add_Click({
+        $script:FlyoutWin.FindName('UpdatedText').Text = '同步 DeepSeek...'
+        Start-AsyncStatusFetch -Target 'deepseek'
     })
     $script:FlyoutWin.FindName('BtnClose').add_Click({ $script:FlyoutWin.Hide() })
     $script:FlyoutWin.FindName('BtnPin').add_Click({
@@ -961,21 +1407,52 @@ try {
     $script:FlyoutWin.FindName('BtnSettings').add_Click({
         if (-not $script:LatestStatus) { return }
         Show-SettingsDialog -Status $script:LatestStatus -BaseUrl $baseUrl -StartupShortcutPath $startupShortcut -ServerVerified $script:ServerVerified -OnSaved {
-            Start-AsyncStatusFetch -ForceRefresh $true
+            param($acceptedStatus)
+            $script:RequestEpoch++
+            if ($acceptedStatus) {
+                Apply-StatusPayload $acceptedStatus
+                if ($acceptedStatus.config -and -not [string]::IsNullOrWhiteSpace([string]$acceptedStatus.config.hotkey) -and -not $script:HotkeyRegistered) {
+                    Show-TrayNotice 'hotkey' $script:HotkeyStatusText 1
+                }
+            } else {
+                Start-AsyncStatusFetch -Target 'all'
+            }
         }
+    })
+
+    $script:PillWin.FindName('BtnPillRefresh').add_Click({
+        param($s, $e)
+        $e.Handled = $true
+        Start-AsyncStatusFetch -Target 'all'
+    })
+    $script:PillWin.FindName('BtnPillCopy').add_Click({
+        param($s, $e)
+        $e.Handled = $true
+        [void](Copy-QuotaSummary)
     })
 
     $script:PillWin.add_MouseEnter({
         if ([System.Windows.Input.Mouse]::LeftButton -eq [System.Windows.Input.MouseButtonState]::Pressed) { return }
+        if ($script:PillHoverCloseTimer) { $script:PillHoverCloseTimer.Stop() }
         Expand-PillIfDocked
+        Set-PillHoverState $script:PillWin $true $script:PillDockEdge $script:PillAnchor
+        if ($script:PillHoverOpenFlyout -and $script:PillHoverOpenTimer) { $script:PillHoverOpenTimer.Start() }
     })
     $script:PillWin.add_MouseLeave({
+        if ($script:PillHoverOpenTimer) { $script:PillHoverOpenTimer.Stop() }
+        Set-PillHoverState $script:PillWin $false $script:PillDockEdge $script:PillAnchor
+        if ($script:OpenedByHover -and $script:PillHoverCloseTimer) { $script:PillHoverCloseTimer.Start() }
         Request-PillAutoCollapse
     })
 
     $script:PillDownPos = $null
     $script:PillWin.add_MouseLeftButtonDown({
         param($s, $e)
+        $src = $e.OriginalSource
+        while ($src -is [System.Windows.DependencyObject]) {
+            if ($src -is [System.Windows.Controls.Button]) { return }
+            $src = [System.Windows.Media.VisualTreeHelper]::GetParent($src)
+        }
         if ($script:PillCollapsed) { Expand-PillIfDocked }
         Stop-PillHideTimer
         $script:PillDownPos = New-Object System.Windows.Point($script:PillWin.Left, $script:PillWin.Top)
@@ -990,6 +1467,7 @@ try {
             $dx = [math]::Abs($script:PillWin.Left - $script:PillDownPos.X)
             $dy = [math]::Abs($script:PillWin.Top - $script:PillDownPos.Y)
             if ($dx -lt 4 -and $dy -lt 4) {
+                $script:OpenedByHover = $false
                 Show-FlyoutWindow -Toggle
             } else {
                 $sz = Get-PillSize $script:PillWin
@@ -1018,6 +1496,8 @@ try {
     $pillMenu = New-Object System.Windows.Controls.ContextMenu
     $pmOpen = New-Object System.Windows.Controls.MenuItem; $pmOpen.Header = '展开 / 收起详情面板'
     $pmOpen.add_Click({ Show-FlyoutWindow -Toggle })
+    $pmCopy = New-Object System.Windows.Controls.MenuItem; $pmCopy.Header = '复制当前配额摘要'
+    $pmCopy.add_Click({ [void](Copy-QuotaSummary) })
     $pmRef = New-Object System.Windows.Controls.MenuItem; $pmRef.Header = '立即刷新全部'
     $pmRef.add_Click({ Start-AsyncStatusFetch -ForceRefresh $true })
     $script:PillAutoHideItem = New-Object System.Windows.Controls.MenuItem
@@ -1042,6 +1522,7 @@ try {
     $pmExit = New-Object System.Windows.Controls.MenuItem; $pmExit.Header = '退出'
     $pmExit.add_Click({ $script:IsExiting = $true; $app.Shutdown() })
     [void]$pillMenu.Items.Add($pmOpen)
+    [void]$pillMenu.Items.Add($pmCopy)
     [void]$pillMenu.Items.Add($pmRef)
     [void]$pillMenu.Items.Add($script:PillAutoHideItem)
     [void]$pillMenu.Items.Add($pmSnapTop)
@@ -1068,6 +1549,7 @@ try {
     $script:NotifyIcon.Visible = $true
 
     $trayMenu.Items.Add('打开 / 隐藏详情面板').add_Click({ Show-FlyoutWindow -Toggle })
+    $trayMenu.Items.Add('复制当前配额摘要').add_Click({ [void](Copy-QuotaSummary) })
     $script:PillMenuItem = $trayMenu.Items.Add('桌面迷你悬浮胶囊')
     $script:PillMenuItem.add_Click({
         $script:PillToggledByUser = $true
@@ -1130,6 +1612,7 @@ try {
         $script:TickCounter++
         if ($script:TickCounter % 2 -eq 0) {
             Update-WpfCountdowns $script:FlyoutWin $script:LatestStatus
+            Update-IslandNotice $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
         }
     })
     $fastTimer.Start()
@@ -1149,8 +1632,14 @@ try {
     Write-TrayLog ("Fatal tray error: " + $_.Exception.ToString())
 } finally {
     $script:IsExiting = $true
+    Unregister-GlobalHotkey
+    if ($script:HotkeySource -and $script:HotkeyHook) {
+        try { $script:HotkeySource.RemoveHook($script:HotkeyHook) } catch { }
+    }
     Stop-IsolatedServer
     Stop-PillHideTimer
+    if ($script:PillHoverOpenTimer) { $script:PillHoverOpenTimer.Stop() }
+    if ($script:PillHoverCloseTimer) { $script:PillHoverCloseTimer.Stop() }
     if ($fastTimer) { $fastTimer.Stop() }
     if ($pollTimer) { $pollTimer.Stop() }
     if ($script:HttpClient) { $script:HttpClient.Dispose() }

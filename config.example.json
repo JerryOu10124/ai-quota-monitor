@@ -13,6 +13,10 @@
   "pillY": null,
   "pillAutoHide": true,
   "pillDockEdge": "top",
+  "hotkey": "Ctrl+Alt+Q",
+  "pillHoverOpenFlyout": false,
+  "codexSubscriptionUsd": 20,
+  "subscriptionUsd": 20,
   "antigravity": {
     "dataDir": "",
     "mergeCrossDevice": true,

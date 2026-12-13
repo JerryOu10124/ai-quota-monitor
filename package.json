@@ -12,7 +12,8 @@
   },
   "scripts": {
     "start": "node bin/cli.mjs",
-    "serve": "node server.mjs"
+    "serve": "node server.mjs",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",

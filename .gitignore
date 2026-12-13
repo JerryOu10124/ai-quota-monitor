@@ -5,3 +5,5 @@ node_modules/
 *.tgz
 *.log
 *.tmp
+work/
+.stitch/designs/
