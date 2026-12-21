@@ -8,7 +8,7 @@ $root = Split-Path $PSScriptRoot
 $errors = $null
 $tree = [Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'tray.ps1'), [ref]$null, [ref]$errors)
 if ($errors) { throw $errors[0] }
-$callbacks = 'Update-IslandNotice','Close-IslandNotice','Request-PillAutoCollapse','Stop-PillHideTimer','Send-ResetCardNotices'
+$callbacks = 'Update-IslandNotice','Close-IslandNotice','Request-PillAutoCollapse','Stop-PillHideTimer','Send-ResetCardNotices','Format-QuotaSummary','Update-TraySummary','Update-WindowRecoveryAlert'
 foreach ($fn in $tree.EndBlock.Statements) {
     if ($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and $fn.Name -in $callbacks) {
         . ([scriptblock]::Create($fn.Extent.Text))
@@ -22,6 +22,7 @@ function Assert-Desktop($condition, $message) {
 $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 $script:messages = @()
 function Show-TrayNotice($key, $message) { $script:messages += $message }
+function Set-TrayState($color, $tip) { $script:trayTip = $tip }
 $state = Join-Path $PSScriptRoot ([guid]::NewGuid().ToString() + '.tmp')
 try {
     foreach ($left in 604800001,604800000,86400000,3600000,0) {
@@ -128,12 +129,16 @@ try {
     Assert-Desktop ($FlyoutWin.FindName('DsBreakdown').Visibility -eq 'Collapsed') 'Stale balance breakdown'
     Update-WpfViews $FlyoutWin $PillWin $snapshot $now
     Assert-Desktop ($FlyoutWin.FindName('AgDetails').Visibility -eq 'Collapsed') 'Expected compact view'
-    $usage = @{ tokens=1200; input=1100; cached=800; output=100; costUsd=2.5; roiMultiple=1.5; model='test'; label='12/12' }
+    $usage = @{ tokens=1200; input=1100; cached=800; output=100; costUsd=287.33; roiMultiple=2.87; model='test'; label='12/12' }
     $usage.cacheHitRatePct = 72.727
     $agUse = $usage.Clone()
     $agUse.costUsd = 7.5
+    $agUse.roiMultiple = 0.38
+    $snapshot.antigravity.autoMonthly = $true
+    $snapshot.antigravity.suggestedMonthlyUsd = 20
+    $snapshot.codex.autoMonthly = $false
     $snapshot.antigravity.billing = @{today=$agUse; week=$agUse; month=$agUse; models=@($agUse) * 6; monthlyUsd=20}
-    $snapshot.codex.billing = @{today=$usage; week=$usage; month=$usage; comparison=$usage; models=@($usage); daily=@($usage); monthlyUsd=20}
+    $snapshot.codex.billing = @{today=$usage; week=$usage; month=$usage; comparison=@{costUsd=65.60; roiMultiple=14.18; tokens=900}; models=@($usage); daily=@($usage); monthlyUsd=100}
     Update-WpfViews $FlyoutWin $PillWin $snapshot $now
     Set-FlyoutActiveTab $FlyoutWin billing
     foreach ($id in 'Ag','Ds','Overview','Codex') {
@@ -141,11 +146,16 @@ try {
         $page = if ($id -in 'Ag','Codex') { 'Provider' } else { $id }
         if ($id -eq 'Ag') {
             Assert-Desktop ($FlyoutWin.FindName('BillCost').Text -eq '$7.50') 'Wrong Antigravity cost'
+            Assert-Desktop ($FlyoutWin.FindName('BillMultiple').Text -eq '0.38× 月费') 'Wrong Antigravity multiple'
+            Assert-Desktop ($FlyoutWin.FindName('BillBaseline').Text -eq '参考月费 $20.00') 'Wrong automatic fee'
             Assert-Desktop ($FlyoutWin.FindName('BillModels').Children.Count -eq 5) 'Expected only top five'
         }
         Assert-Desktop ($FlyoutWin.FindName('BillPage' + $page).Visibility -eq 'Visible') 'Billing navigation failed'
     }
-    Assert-Desktop ($FlyoutWin.FindName('BillCost').Text -eq '$2.50') 'Wrong Codex cost'
+    Assert-Desktop ($FlyoutWin.FindName('BillNote0').Text.StartsWith('14.18× 同期订阅费')) 'Wrong overview multiple'
+    Assert-Desktop ($FlyoutWin.FindName('BillCost').Text -eq '$287.33') 'Wrong Codex cost'
+    Assert-Desktop ($FlyoutWin.FindName('BillMultiple').Text -eq '2.87× 月费') 'Wrong Codex multiple'
+    Assert-Desktop ($FlyoutWin.FindName('BillBaseline').Text -eq '实付月费 $100.00') 'Wrong manual fee'
     Assert-Desktop ($FlyoutWin.FindName('BillModels').Children.Count -eq 1) 'Missing model row'
     Set-FlyoutActiveTab $FlyoutWin monitor
     Set-QuotaDetails $FlyoutWin Ag
@@ -155,6 +165,121 @@ try {
     Set-FlyoutActiveTab $FlyoutWin monitor
     Update-WpfViews $FlyoutWin $PillWin $snapshot $now
     Assert-Desktop ($FlyoutWin.FindName('AgDetails').Visibility -eq 'Visible') 'Lost expansion after refresh'
+
+    # Change plans without rebuilding the native windows. Hidden data must not affect any summary.
+    $one = @{
+        config=@{}
+        codex=@{status='ok'; planLabel='PRO 100'; activeWindows=@('secondary')
+            secondary=@{remainingPercent=100; resetsAt=$now+468000000; windowMinutes=10080}}
+        antigravity=@{status='ok'; planLabel='ULTRA'; activeWindows=@('weekly')
+            fiveHour=@{quotaSource='cap'; remainingPercent=0; officialDisabled=$true}
+            weekly=@{quotaSource='official'; remainingPercent=73; resetsAt=$now+20000000}
+            thirdParty=@{activeWindows=@()}}
+    }
+    Update-WpfViews $FlyoutWin $PillWin $one $now
+    foreach ($prefix in 'Cx','Ag') {
+        $weekTile = $FlyoutWin.FindName($prefix+'WkTile')
+        Assert-Desktop ($FlyoutWin.FindName($prefix+'5hTile').Visibility -eq 'Collapsed') 'Short slot still visible'
+        Assert-Desktop ($FlyoutWin.FindName($prefix+'5hCd').Parent.Visibility -eq 'Collapsed') 'Stale countdown'
+        Assert-Desktop ([Windows.Controls.Grid]::GetColumn($weekTile) -eq 0 -and [Windows.Controls.Grid]::GetColumnSpan($weekTile) -eq 3) 'Week not full width'
+        Assert-Desktop ($FlyoutWin.FindName('PoolBtn'+$prefix+'5h').Visibility -eq 'Collapsed') 'Stale trend tab'
+        Assert-Desktop ($PillWin.FindName('Pill'+$prefix+'5hBg').Visibility -eq 'Collapsed') 'Stale short arc'
+        Assert-Desktop ($PillWin.FindName('Pill'+$prefix+'WkBg').Data.Figures[0].Segments[0].IsLargeArc) 'Expected whole ring'
+    }
+    Assert-Desktop ($FlyoutWin.FindName('CxPlanText').Text -eq 'PRO 100' -and $FlyoutWin.FindName('AgPlanText').Text -eq 'ULTRA') 'Missing plan labels'
+    Assert-Desktop ($FlyoutWin.Tag.ActivePool -eq 'codex-weekly') 'Trend did not switch to the only available Codex period'
+    Assert-Desktop ($FlyoutWin.FindName('Ag3pSummaryText').Parent.Visibility -eq 'Collapsed') 'Stale 3P'
+    Assert-Desktop ($PillWin.FindName('PillCxHit').ToolTip -eq '每周限额 · 剩余 100%') 'Stale short tooltip'
+    Assert-Desktop ($PillWin.FindName('PillAgVal').Text -eq '73%') 'Disabled slot affected pill'
+    Assert-Desktop (@(Get-IslandRisks $one $now).Count -eq 0) 'Inactive slot alerted'
+    $copy = Format-QuotaSummary $one $now
+    Assert-Desktop ($copy -match 'Codex: 周 100%' -and $copy -match 'Gemini: 周 73%' -and $copy -notmatch '5h|3P') 'Inactive period copied'
+    $script:NoticeState = @{}
+    $script:NoticeContexts = @{}
+    $script:LastNotice = @{}
+    $script:messages = @()
+    Update-TraySummary $one
+    Assert-Desktop ($script:trayTip -match '周:100%' -and $script:trayTip -notmatch '5h' -and !$messages.Count) 'Tray showed or alerted on inactive window'
+    # Use the real throttling code against a simulated Windows notification sink.
+    $showNotice = $tree.EndBlock.Statements | Where-Object { $_.Name -eq 'Show-TrayNotice' }
+    . ([scriptblock]::Create($showNotice.Extent.Text))
+    $script:NotifyIcon = New-Object PSObject
+    $script:NotifyIcon | Add-Member ScriptMethod ShowBalloonTip { param($ms, $title, $message, $icon) $script:messages += $message }
+    $script:LastNotice = @{}
+    $script:NoticeState = @{}
+    $script:NoticeContexts = @{}
+    $one.codex.planLabel = 'PLUS'
+    $one.codex.noticeContext = 'account-a'
+    $one.antigravity.noticeContext = 'other-a'
+    $one.codex.secondary.remainingPercent = 3
+    $one.antigravity.weekly.remainingPercent = 3
+    Update-TraySummary $one
+    Update-TraySummary $one
+    Assert-Desktop ($messages.Count -eq 2) 'Same-account repeated low warning not throttled'
+    $one.codex.noticeContext = 'account-b'
+    $one.antigravity.noticeContext = 'other-b'
+    $one.codex.secondary.remainingPercent = 97
+    $one.antigravity.weekly.remainingPercent = 97
+    $one.codex.secondary.resetsAt += 60000
+    $one.antigravity.weekly.resetsAt += 60000
+    Update-TraySummary $one
+    Assert-Desktop ($messages.Count -eq 2) 'Switch falsely triggered a same-plan recovery'
+    $one.codex.secondary.remainingPercent = 3
+    $one.antigravity.weekly.remainingPercent = 3
+    Update-TraySummary $one
+    Assert-Desktop ($messages.Count -eq 4) 'Different account inherited low-quota throttle'
+    $one.codex.planLabel = 'PRO 100'
+    $one.codex.noticeContext = 'account-b-upgraded'
+    Update-TraySummary $one
+    Assert-Desktop ($messages.Count -eq 5) 'Plan change inherited throttle or reset the other provider'
+    $one.codex.secondary.remainingPercent = 98
+    $one.antigravity.weekly.remainingPercent = 98
+    $one.codex.secondary.resetsAt += 3600000
+    $one.antigravity.weekly.resetsAt += 3600000
+    Update-TraySummary $one
+    Assert-Desktop ($messages.Count -eq 7 -and @($messages | Where-Object { $_ -match '恢复' }).Count -eq 2) 'Real reset should notify for both providers'
+    $one.antigravity.weekly.resetsAt = $now-1000
+    $one.antigravity.weekly.remainingPercent = 4
+    Update-TraySummary $one
+    Assert-Desktop ($script:trayTip -match 'AGY 周:待同步' -and $script:trayTip -notmatch '4%' -and $messages.Count -eq 7) 'Antigravity tray retained expired data'
+    $one.antigravity.weekly.resetsAt = $now+3600000
+    $one.antigravity.weekly.isExpired = $true
+    Update-TraySummary $one
+    Assert-Desktop ($script:trayTip -match 'AGY 周:待同步') 'Explicit Antigravity expiration ignored'
+
+    # Exercise the backend-to-tray path with a configured cap and an expired official quota.
+    $expiredJson = @'
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'aqm-expired-'));
+try {
+  os.homedir = () => root;
+  const { getAntigravityStatus } = await import(pathToFileURL(path.join(process.argv[2], 'lib/antigravity.mjs')));
+  const snapshot = {status: 'ok', snapshotAt: Date.now() - 2000, buckets: [
+    { id: 'gemini-5h', disabled: true, remainingPercent: null, resetsAt: null },
+    { id: 'gemini-weekly', remainingPercent: 4, resetsAt: Date.now() - 1000 }
+  ]};
+  console.log(JSON.stringify(await getAntigravityStatus({weeklyCapUsd: 50}, false, root, 0, snapshot,
+    20, {AI_QUOTA_ISOLATED_DESKTOP: '0'})));
+} finally {
+  await fs.rm(root, {recursive: true, force: true});
+}
+'@ | node --input-type=module - $root
+    Assert-Desktop ($LASTEXITCODE -eq 0) 'Failed to create synthetic Antigravity status'
+    $expiredStatus = @{ config=@{}; antigravity=($expiredJson | ConvertFrom-Json) }
+    Update-TraySummary $expiredStatus
+    Assert-Desktop ($script:trayTip -match 'AGY 周:待同步' -and $messages.Count -eq 7) "Expired backend quota reached tray as $script:trayTip"
+    Assert-Desktop ((Format-QuotaSummary $expiredStatus $now) -match 'Gemini: 周 待同步') 'Expired estimate copied as a current quota'
+
+    $one.codex = @{status='ok';activeWindows=@('primary');primary=@{windowMinutes=1440; remainingPercent=0; resetsAt=$now+3600000}}
+    Update-WpfViews $FlyoutWin $PillWin $one $now
+    Assert-Desktop ($FlyoutWin.FindName('Cx5hLabel').Text -match '24 小时' -and $PillWin.FindName('PillCxPeriod').Text -eq '24h') 'Custom duration mislabeled'
+    Assert-Desktop ($FlyoutWin.FindName('CxPlanText').Text -eq '未知套餐' -and $PillWin.FindName('PillCxVal').Text -eq '0%') 'Unknown plan or zero quota incorrect'
+    Update-WpfViews $FlyoutWin $PillWin $snapshot $now
+    Assert-Desktop ($PillWin.FindName('PillCx5hBg').Visibility -eq 'Visible' -and [Windows.Controls.Grid]::GetColumnSpan($FlyoutWin.FindName('CxWkTile')) -eq 1) 'Dual layout not restored'
+    Assert-Desktop ($FlyoutWin.FindName('PoolBtnAg5h').Visibility -eq 'Visible' -and $FlyoutWin.FindName('Ag5hCd').Parent.Visibility -eq 'Visible') 'Missing restored trend or reset'
 
     Update-IslandNotice $snapshot $now
     Assert-Desktop ($script:IslandUntil -eq $now+5000) 'No initial alert'

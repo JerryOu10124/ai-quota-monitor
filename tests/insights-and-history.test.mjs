@@ -11,6 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { getAntigravityStatus } from '../lib/antigravity.mjs';
 import { getCodexStatus } from '../lib/codex.mjs';
 import { getCodexBilling } from '../lib/codex-billing.mjs';
+import { summarizeBilling } from '../lib/billing.mjs';
 import { getDeepseekStatus, invalidateDeepseekCache } from '../lib/deepseek.mjs';
 import { computeWindowPacing, readProjectCache, writeProjectCache } from '../lib/quota-pacing.mjs';
 
@@ -28,6 +29,21 @@ async function workspace(t) {
 
 const jsonFile = async (file, value) => fs.writeFile(file, JSON.stringify(value));
 const readJson = async file => JSON.parse(await fs.readFile(file, 'utf8'));
+
+test('monthly multiple uses the full fee while overview prorates the comparison period', () => {
+  const now = new Date(2026, 11, 21, 15, 41).getTime();
+  const start = new Date(2026, 11, 20, 6, 23).getTime();
+  const row = { model: 'test', input: 1, cached: 0, output: 0, savingsUsd: 0 };
+  const rows = [{ ...row, time: start - DAY, costUsd: 221.73 }, { ...row, time: now, costUsd: 65.60 }];
+  const bill = summarizeBilling(rows, 100, now, false, {
+    periodStartMs: start, periodEndMs: now, periodDays: (now - start) / DAY,
+  });
+  assert.equal(bill.month.costUsd, 287.33);
+  assert.equal(bill.month.roiMultiple, 2.87);
+  assert.equal(bill.comparison.roiMultiple, 14.18);
+  assert.equal(summarizeBilling(rows, 100, now + DAY).month.roiMultiple, 2.87);
+  assert.equal(summarizeBilling(rows, null, now).month.roiMultiple, null);
+});
 
 test('Codex bills individual calls once, includes cached input once and separates calendar periods', async t => {
   const root = await workspace(t);
@@ -331,7 +347,7 @@ test('Antigravity bills both pools over the Gemini interval and groups case-inse
   assert.equal(result.billing.month.input, 108e6);
   assert.equal(result.billing.month.cached, 5e6);
   assert.equal(result.billing.month.costUsd, 412.15);
-  assert.equal(result.billing.month.roiMultiple, 48.49);
+  assert.equal(result.billing.month.roiMultiple, 13.74);
   assert.equal(result.billing.models[0].model, 'claude');
   assert.equal(result.billing.comparison.costUsd, insights.totalCostUsd);
   assert.equal(insights.periodStartMs, NOW - 4 * DAY);
@@ -370,9 +386,9 @@ test('HTTP refresh routes force only their provider and config validates before 
   const root = await workspace(t);
   await fs.mkdir(path.join(root, 'lib'));
   const copy = name => fs.copyFile(new URL('../' + name, import.meta.url), path.join(root, name));
-  await Promise.all([copy('server.mjs'), copy('config.example.json')]);
+  await Promise.all([copy('server.mjs'), copy('lib/plans.mjs'), copy('config.example.json')]);
   await fs.writeFile(path.join(root, 'lib', 'codex-billing.mjs'), 'export const getCodexBilling = monthlyUsd => ({ monthlyUsd });');
-  await fs.writeFile(path.join(root, 'lib', 'codex.mjs'), 'export const getCodexStatus = (_, force) => ({ force });');
+  await fs.writeFile(path.join(root, 'lib', 'codex.mjs'), 'export const getCodexStatus = (_, force) => ({ force, planType: "prolite" });');
   await fs.writeFile(path.join(root, 'lib', 'antigravity.mjs'), [
     'export const getAntigravityStatus = ({ subscriptionUsd }, force) => ({ force, subscriptionUsd });',
     'export const syncOfficialAntigravityQuota = () => ({});',
@@ -412,7 +428,9 @@ test('HTTP refresh routes force only their provider and config validates before 
       assert.equal(body.config.pillHoverOpenFlyout, false);
       assert.equal(Object.hasOwn(body.config, 'machineAliases'), false);
       assert.equal(body.config.subscriptionUsd, 20);
-      assert.equal(body.codex.billing.monthlyUsd, 20);
+      assert.equal(body.codex.planLabel, 'PRO 100');
+      assert.equal(body.codex.billing.monthlyUsd, 100);
+      assert.equal(body.config.codexAutoMonthly, true);
     }
     assert.equal((await route('/api/refresh/codex', [], {})).status, 400);
     assert.equal((await route('/api/refresh/deepseek', {}, { Origin: 'https://example.invalid' })).status, 403);
@@ -422,6 +440,7 @@ test('HTTP refresh routes force only their provider and config validates before 
       { hotkey: 'Ctrl+ı' }, { hotkey: 'Ctrl+ſhift+Q' },
       { hotkey: 'Ctrl+Alt+Win+Shift+A' }, { pillHoverOpenFlyout: 1 }, { subscriptionUsd: '20' },
       { subscriptionUsd: 10000.01 }, { subscriptionUsd: -1 }, { codexSubscriptionUsd: -1 },
+      { codexAutoMonthly: 1 }, { antigravityAutoMonthly: 'false' },
     ]) assert.equal((await route('/api/config', invalid)).status, 400);
     assert.equal(await fs.readFile(fixtureConfig, 'utf8'), original);
     const response = await route('/api/config', {
@@ -433,6 +452,13 @@ test('HTTP refresh routes force only their provider and config validates before 
     assert.equal(body.config.pillHoverOpenFlyout, true);
     assert.equal(body.config.subscriptionUsd, 0);
     assert.equal(body.antigravity.subscriptionUsd, 0);
+    assert.equal(body.config.antigravityAutoMonthly, false);
+    const manual = await (await route('/api/config', { codexSubscriptionUsd: 20 })).json();
+    assert.equal(manual.config.codexAutoMonthly, false);
+    assert.equal(manual.codex.billing.monthlyUsd, 20);
+    const automatic = await (await route('/api/config', { codexAutoMonthly: true })).json();
+    assert.equal(automatic.codex.billing.monthlyUsd, 100);
+    assert.equal(automatic.config.antigravityAutoMonthly, false);
     assert.equal((await (await route('/api/config', { hotkey: '' })).json()).config.hotkey, '');
   } finally {
     if (child.exitCode === null) {

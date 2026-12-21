@@ -57,9 +57,12 @@ test('normalizes quota buckets, ignores unknown IDs and retains the epoch-zero d
 });
 
 test('disabled and standby windows without reset_time preserve exhausted official weekly quota', async t => {
+  const root = await temp(t);
+  t.mock.method(os, 'homedir', () => root);
   const input = structuredClone(fixture);
   const [gemini, third] = input.command.data.groups;
-  Object.assign(gemini.buckets[0], { disabled: true, remaining_fraction: 1 });
+  Object.assign(gemini.buckets[0], { disabled: true });
+  delete gemini.buckets[0].remaining_fraction;
   delete gemini.buckets[0].reset_time;
   delete third.buckets[0].reset_time;
   gemini.buckets[1].remaining_fraction = 0;
@@ -67,13 +70,106 @@ test('disabled and standby windows without reset_time preserve exhausted officia
   const snapshot = normalizeOfficialQuota(input);
   assert.equal(snapshot.buckets[0].remainingPercent, null);
   assert.equal(snapshot.buckets[2].resetsAt, null);
-  const status = await getAntigravityStatus({}, false, await temp(t), 0, snapshot, 20,
+  const status = await getAntigravityStatus({}, false, root, 0, snapshot, 20,
     { ...process.env, AI_QUOTA_ISOLATED_DESKTOP: '0' });
   assert.equal(status.officialStale, false);
   assert.equal(status.fiveHour.officialDisabled, true);
   assert.equal(status.fiveHour.quotaSource, 'tokens');
+  assert.deepEqual(status.activeWindows, ['weekly']);
+  assert.deepEqual(status.thirdParty.activeWindows, ['fiveHour', 'weekly']);
   assert.equal(status.weekly.quotaSource, 'official');
   assert.equal(status.weekly.remainingPercent, 0);
+
+  third.buckets[0].disabled = true;
+  const thirdPartyWeeklyOnly = await getAntigravityStatus({}, false, root, 0,
+    normalizeOfficialQuota(input), 20, { AI_QUOTA_ISOLATED_DESKTOP: '0' });
+  assert.deepEqual(thirdPartyWeeklyOnly.thirdParty.activeWindows, ['weekly']);
+  assert.equal(thirdPartyWeeklyOnly.thirdParty.fiveHour, null);
+  assert.equal(thirdPartyWeeklyOnly.thirdParty.weekly.remainingPercent, 100);
+});
+
+test('expired Gemini quotas stay pending with local caps and resume independently after an official reset', async t => {
+  const root = await temp(t);
+  t.mock.method(os, 'homedir', () => root);
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const config = { weeklyCapUsd: 50, fiveHourCapUsd: 10 };
+  const status = weekly => getAntigravityStatus(config, false, root, 0, {
+    status: 'ok', snapshotAt: now, planTier: 'Pro',
+    buckets: [
+      { id: 'gemini-5h', remainingPercent: 62, resetsAt: now + 3600000 },
+      { id: 'gemini-weekly', ...weekly },
+    ],
+  }, 20, { AI_QUOTA_ISOLATED_DESKTOP: '0' });
+  const expired = await status({ remainingPercent: 4, resetsAt: now - 1000 });
+  assert.equal(expired.weekly.isExpired, true);
+  assert.equal(expired.weekly.remainingPercent, 4);
+  assert.equal(expired.weekly.pacing.status, 'idle');
+  assert.equal(expired.fiveHour.remainingPercent, 62);
+  assert.equal(expired.officialStale, true);
+  const refreshed = await status({ remainingPercent: 96, resetsAt: now + 6 * 86400000 });
+  assert.equal(refreshed.weekly.remainingPercent, 96);
+  assert.ok(!refreshed.weekly.isExpired);
+  assert.equal(refreshed.officialStale, false);
+  assert.equal(refreshed.noticeContext, expired.noticeContext);
+});
+
+test('omitted Gemini periods retain local estimation and absent third-party buckets are hidden', async t => {
+  const root = await temp(t);
+  t.mock.method(os, 'homedir', () => root);
+  const env = { AI_QUOTA_ISOLATED_DESKTOP: '0' };
+  const partial = structuredClone(fixture);
+  partial.command.data.groups = [{ buckets: [partial.command.data.groups[0].buckets[0]] }];
+  const status = await getAntigravityStatus({ weeklyCapUsd: 50 }, false, root, 0,
+    normalizeOfficialQuota(partial), 20, env);
+  assert.deepEqual(status.activeWindows, ['fiveHour', 'weekly']);
+  assert.deepEqual(status.thirdParty.activeWindows, []);
+  assert.equal(status.weekly.quotaSource, 'cap');
+  assert.equal(status.officialStale, true);
+  assert.equal(status.planTier, null);
+  const offline = await getAntigravityStatus({}, false, root, 0, undefined, 20, env);
+  assert.equal(offline.thirdParty.activeWindows, undefined);
+});
+
+test('official pacing starts fresh after a plan change or account switch with the same reset time', async t => {
+  const root = await temp(t);
+  t.mock.method(os, 'homedir', () => root);
+  const env = { AI_QUOTA_ISOLATED_DESKTOP: '0' };
+  const now = Date.now();
+  const reset = new Date(now + 3600_000).toISOString();
+  const statusFor = (tier, account, fraction, offset) => {
+    const input = structuredClone(fixture);
+    const bucket = input.command.data.groups[0].buckets[0];
+    input.command.data.groups = [{ buckets: [{ ...bucket, reset_time: reset, remaining_fraction: fraction }] }];
+    input.plan_tier = tier;
+    input.account_email = account;
+    const snapshot = normalizeOfficialQuota(input);
+    return getAntigravityStatus({}, false, root, 0, { ...snapshot, snapshotAt: now + offset }, 20, env);
+  };
+  const alpha = 'alpha@example.test';
+  const beta = 'beta@example.test';
+  const first = await statusFor('Pro', alpha, 0.8, -5000);
+  assert.equal(first.planTier, 'Pro');
+  assert.equal(first.planLabel, 'PRO');
+  assert.equal(first.billing.monthlyUsd, 19.99);
+  assert.equal(first.insights.monthlySubscriptionUsd, 19.99);
+  assert.deepEqual(first.fiveHour.pacing.series.map(point => point.pct), [80]);
+  const continuing = await statusFor('Pro', alpha.toUpperCase(), 0.7, -4000);
+  assert.equal(continuing.noticeContext, first.noticeContext);
+  assert.deepEqual(continuing.fiveHour.pacing.series.map(point => point.pct), [80, 70]);
+  const upgraded = await statusFor('Ultra', alpha, 0.9, -3000);
+  assert.notEqual(upgraded.noticeContext, continuing.noticeContext);
+  assert.equal(upgraded.planTier, 'Ultra');
+  assert.equal(upgraded.billing.monthlyUsd, null);
+  assert.equal(upgraded.insights.roiMultiple, null);
+  assert.deepEqual(upgraded.fiveHour.pacing.series.map(point => point.pct), [90]);
+  const switched = await statusFor('Ultra', beta, 0.6, -2000);
+  assert.notEqual(switched.noticeContext, upgraded.noticeContext);
+  assert.deepEqual(switched.fiveHour.pacing.series.map(point => point.pct), [60]);
+  const returned = await statusFor('Pro', alpha, 0.5, -1000);
+  assert.deepEqual(returned.fiveHour.pacing.series.map(point => point.pct), [50]);
+  assert.doesNotMatch(JSON.stringify(returned), /@example\.test|accountFingerprint/);
+  assert.doesNotMatch(await fs.readFile(path.join(root, 'data', 'quota-history.json'), 'utf8'), /@example\.test/);
 });
 
 test('rejects invalid quota payloads as a whole', () => {
@@ -315,7 +411,7 @@ test('Windows helper checks delegation, bounds capture and reaps the whole Job',
     });
   }
 
-  await t.test('carries forward the latest cached plan tier at commit and cleans failed writes', async () => {
+  await t.test('keeps only the current official tier at commit and cleans failed writes', async () => {
     const readyScript = "'{\"status\":\"ok\"}'";
     await fs.writeFile(checkConHostScript, '[IO.File]::WriteAllText($env:AQM_TEST_CACHE, $env:AQM_TEST_UPDATED_CACHE)\n' + readyScript);
     const result = await syncOfficialAntigravityQuota(root, {
@@ -323,8 +419,8 @@ test('Windows helper checks delegation, bounds capture and reaps the whole Job',
       AQM_TEST_UPDATED_CACHE: JSON.stringify(normalizeOfficialQuota(fixture, 'Latest tier')),
     }, ready, { binaryPath, checkConHostScript });
     await check('ok');
-    assert.equal(result.planTier, 'Latest tier');
-    assert.equal(JSON.parse(await fs.readFile(cache, 'utf8')).planTier, 'Latest tier');
+    assert.equal(result.planTier, null);
+    assert.equal(JSON.parse(await fs.readFile(cache, 'utf8')).planTier, null);
     await deadTree();
 
     await fs.writeFile(cache, JSON.stringify({ ...result, planTier: ' ' }));

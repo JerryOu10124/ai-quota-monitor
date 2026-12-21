@@ -256,6 +256,7 @@
     }
     .age { font-size: 11.5px; color: var(--dim); font-weight: 400; }
     .tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    #cxPlan, #agPlan { display: block; line-height: 19px; max-width: 170px; overflow: hidden; text-overflow: ellipsis; }
 
     /* Linear Monochrome Quota Metrics (Version C) */
     .dual-gauges {
@@ -265,6 +266,7 @@
       align-items: center;
     }
     .v-div { width: 1px; height: 64px; background: var(--line); }
+    .dual-gauges > .gauge-unit:only-child, .ag-subcell:only-child { grid-column: 1 / -1; }
     .gauge-unit {
       display: flex;
       flex-direction: column;
@@ -338,6 +340,9 @@
 
     /* Burn-Down Chart Card */
     .pool-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+    @media (min-width: 561px) {
+      #poolTabs { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+    }
     .pool-tab {
       background: var(--shell);
       border: 1px solid var(--line);
@@ -562,7 +567,7 @@
             </div>
             <div class="tags">
               <span id="cxSrc" class="tag ok">官方精确</span>
-              <span id="cxPlan" class="tag mono">PLUS</span>
+              <span id="cxPlan" class="tag mono">未知套餐</span>
               <button id="cxRefBtn" class="btn-mini" type="button"><svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>刷新</button>
             </div>
           </div>
@@ -581,7 +586,7 @@
             </div>
             <div class="tags">
               <span id="agSrc" class="tag blue">官方精确</span>
-              <span id="agPlan" class="tag mono">PRO</span>
+              <span id="agPlan" class="tag mono">未知套餐</span>
               <button id="agRefBtn" class="btn-mini" type="button"><svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>同步官方</button>
             </div>
           </div>
@@ -675,9 +680,9 @@
       </div>
       <div class="two">
         <div class="field">
-          <label>Antigravity 月费基准 ($)</label>
+          <label>Antigravity 月费 ($) · 留空自动</label>
           <input id="subUsd" type="number" step="0.01" min="0" max="10000" />
-          <label>Codex 月费基准 ($)</label>
+          <label>Codex 月费 ($) · 留空自动，0 关闭倍数</label>
           <input id="cxSubUsd" type="number" step="0.01" min="0" max="10000" />
         </div>
         <div class="field">
@@ -866,6 +871,24 @@
         return renderArcGauge(title, Math.round(rem) + "%<small>剩余</small>", valCls, rem, barColor(rem, warn, "var(--cx-mark)"), rst, w.resetsAt, fmtPace(w, false, now), capLabel, true);
       }
 
+      // Missing activeWindows is a legacy/partial response, not a confirmed single limit.
+      function periods(pool, codex) {
+        var keys = codex ? ["primary", "secondary"] : ["fiveHour", "weekly"];
+        return keys.filter(key => !Array.isArray(pool?.activeWindows) || pool.activeWindows.includes(key)).map(key => {
+          var short = key === keys[0], w = pool?.[key];
+          var minutes = w?.windowMinutes || (short ? 300 : 10080);
+          var compact = minutes === 10080 ? "周" : minutes % 60 ? minutes + "m" : minutes / 60 + "h";
+          var title = minutes === 10080 ? "每周" : minutes % 60 ? minutes + " 分钟" : minutes / 60 + " 小时";
+          return { key, short, w, compact, title, ms: minutes * 60000, id: (codex ? "codex-" : "gemini-") + (short ? "5h" : "weekly") };
+        });
+      }
+
+      function trendPools(cx, ag) {
+        var gemini = periods(ag, false).reverse().map(p => ({ ...p, label: "Gemini " + p.compact, accent: "var(--ag-mark)" }));
+        var codex = periods(cx, true).map(p => ({ ...p, label: "Codex " + p.compact, accent: "var(--cx-mark)" }));
+        return gemini.concat(codex);
+      }
+
       function computeDispatch(data, now) {
         var ref = now != null ? now : Date.now();
         var cfg = (data && data.config) || {};
@@ -876,25 +899,16 @@
         var candidates = [];
 
         if (cx && cx.status === "ok") {
-          [{ label: "ChatGPT 5 小时", w: cx.primary }, { label: "ChatGPT 每周", w: cx.secondary }].forEach(function (item) {
-            if (item.w && item.w.remainingPercent != null && !windowExpired(item.w, ref)) {
-              candidates.push({ label: item.label, w: item.w, rem: Number(item.w.remainingPercent), ps: resolvePacingState(item.w, ref), resetsAt: item.w.resetsAt });
-            }
-          });
+          periods(cx, true).forEach(p => addCandidate("ChatGPT " + p.title, p.w));
         }
         if (ag && ag.status === "ok") {
-          [{ label: "Antigravity Gemini 5h", w: ag.fiveHour }, { label: "Antigravity Gemini 周", w: ag.weekly }].forEach(function (item) {
-            if (item.w && item.w.quotaSource === "official" && item.w.remainingPercent != null && !windowExpired(item.w, ref)) {
-              candidates.push({ label: item.label, w: item.w, rem: Number(item.w.remainingPercent), ps: resolvePacingState(item.w, ref), resetsAt: item.w.resetsAt });
-            }
-          });
-          var tp5 = ag.thirdParty && ag.thirdParty.fiveHour;
-          var tpw = ag.thirdParty && ag.thirdParty.weekly;
-          [{ label: "Antigravity 3P 5h", w: tp5 }, { label: "Antigravity 3P 周", w: tpw }].forEach(function (item) {
-            if (item.w && item.w.remainingPercent != null && !windowExpired(item.w, ref)) {
-              candidates.push({ label: item.label, w: item.w, rem: Number(item.w.remainingPercent), ps: resolvePacingState(item.w, ref), resetsAt: item.w.resetsAt });
-            }
-          });
+          periods(ag).forEach(p => { if (p.w?.quotaSource === "official") addCandidate("Antigravity Gemini " + p.compact, p.w); });
+          periods(ag.thirdParty).forEach(p => addCandidate("Antigravity 3P " + p.compact, p.w));
+        }
+        function addCandidate(label, w) {
+          if (w?.remainingPercent != null && !windowExpired(w, ref)) {
+            candidates.push({ label, w, rem: Number(w.remainingPercent), ps: resolvePacingState(w, ref), resetsAt: w.resetsAt });
+          }
         }
 
         var urgent = { level: "ok", tag: "平稳", val: "暂无活跃窗口", meta: "" };
@@ -917,29 +931,25 @@
           }
         }
 
-        function poolEligible(label, w5, wWk, requireOfficial) {
-          if (!w5 || !wWk) return null;
-          if (requireOfficial && (w5.quotaSource !== "official" || wWk.quotaSource !== "official")) return null;
-          if (w5.remainingPercent == null || wWk.remainingPercent == null) return null;
-          if (windowExpired(w5, ref) || windowExpired(wWk, ref)) return null;
-          var r5 = Number(w5.remainingPercent), rW = Number(wWk.remainingPercent);
-          if (r5 <= 10 || rW <= 10) return null;
-          function risky(w) {
-            var ps = resolvePacingState(w, ref);
-            return ps.kind === "exhausted" || ps.kind === "will_exhaust" || ps.kind === "expired";
-          }
-          if (risky(w5) || risky(wWk)) return null;
-          return { label: label, rem5h: r5, remWeekly: rW, minRem: Math.min(r5, rW) };
-        }
         var pools = [];
-        if (cx && cx.status === "ok") { var pCx = poolEligible("ChatGPT (Codex)", cx.primary, cx.secondary, false); if (pCx) pools.push(pCx); }
-        if (ag && ag.status === "ok") {
-          var pAg = poolEligible("Antigravity Gemini", ag.fiveHour, ag.weekly, true); if (pAg) pools.push(pAg);
-          var p3p = poolEligible("Antigravity 3P", ag.thirdParty && ag.thirdParty.fiveHour, ag.thirdParty && ag.thirdParty.weekly, false); if (p3p) pools.push(p3p);
+        function addPool(label, windows, requireOfficial) {
+          if (!windows.length || windows.some(({ w }) => {
+            if (w?.remainingPercent == null || (requireOfficial && w.quotaSource !== "official")) return true;
+            return w.remainingPercent <= 10 || windowExpired(w, ref) ||
+              ["exhausted", "will_exhaust", "expired"].includes(resolvePacingState(w, ref).kind);
+          })) return;
+          var remaining = windows.map(p => Number(p.w.remainingPercent));
+          var desc = windows.map(p => p.compact + " " + Math.round(p.w.remainingPercent) + "%").join(" / ");
+          pools.push({ label: label + " · " + desc, minRem: Math.min(...remaining), first: remaining[0] });
         }
-        pools.sort(function (a, b) { return b.minRem !== a.minRem ? b.minRem - a.minRem : b.rem5h - a.rem5h; });
+        if (cx?.status === "ok") addPool("ChatGPT (Codex)", periods(cx, true), false);
+        if (ag?.status === "ok") {
+          addPool("Antigravity Gemini", periods(ag), true);
+          addPool("Antigravity 3P", periods(ag.thirdParty), false);
+        }
+        pools.sort((a, b) => b.minRem - a.minRem || b.first - a.first);
         var recommended = pools.length > 0
-          ? { ok: true, tag: "健康", val: pools[0].label + " · 5h " + Math.round(pools[0].rem5h) + "% / 周 " + Math.round(pools[0].remWeekly) + "%" }
+          ? { ok: true, tag: "健康", val: pools[0].label }
           : { ok: false, tag: "无建议", val: "暂无可靠建议" };
 
         var ds = data && data.deepseek, dsNote = "";
@@ -966,14 +976,13 @@
 
       function renderBurnChart(data, now) {
         var ag = (data && data.antigravity) || {}, cx = (data && data.codex) || {};
-        var poolsMeta = [
-          { id: "gemini-weekly", label: "Gemini 周", win: ag.weekly, accent: "var(--ag-mark)" },
-          { id: "gemini-5h", label: "Gemini 5h", win: ag.fiveHour, accent: "var(--ag-mark)" },
-          { id: "codex-5h", label: "Codex 5h", win: cx.primary, accent: "var(--cx-mark)" },
-          { id: "codex-weekly", label: "Codex 周", win: cx.secondary, accent: "var(--cx-mark)" }
-        ];
+        var poolsMeta = trendPools(cx, ag);
+        if (!poolsMeta.some(pm => pm.id === activePool)) {
+          const previousProvider = activePool?.split("-")[0];
+          activePool = poolsMeta.find(pm => pm.id.startsWith(previousProvider + "-"))?.id ?? poolsMeta[0]?.id;
+        }
         $("poolTabs").innerHTML = poolsMeta.map(function (pm) {
-          var v = pm.win && pm.win.remainingPercent != null && !windowExpired(pm.win, now) ? Number(pm.win.remainingPercent).toFixed(1) + "%" : "--";
+          var v = pm.w && pm.w.remainingPercent != null && !windowExpired(pm.w, now) ? Number(pm.w.remainingPercent).toFixed(1) + "%" : "--";
           return '<button type="button" class="pool-tab' + (pm.id === activePool ? " active" : "") + '" data-pool="' + pm.id + '">' + esc(pm.label) + '<b class="mono">' + esc(v) + '</b></button>';
         }).join("");
         document.querySelectorAll("[data-pool]").forEach(function (btn) {
@@ -981,7 +990,7 @@
         });
 
         var cur = poolsMeta.find(function (pm) { return pm.id === activePool; }) || poolsMeta[0];
-        var w = cur.win, svg = $("burnSvg"), empty = $("burnEmpty");
+        var w = cur?.w, svg = $("burnSvg"), empty = $("burnEmpty");
         if (!w || isOffline || windowExpired(w, now)) {
           setTag($("chartBadge"), "muted", "待同步");
           svg.innerHTML = "";
@@ -1090,7 +1099,7 @@
 
       function renderUsageBill(bill, ag, agBill, dsBalance) {
         const usd = n => Number.isFinite(n) ? (n > 0 && n < .01 ? '<$0.01' : '$' + n.toFixed(2)) : '—';
-        const multiple = n => Number.isFinite(n) ? n.toFixed(2) + '× 同期订阅费' : '未折算倍数';
+        const multiple = (n, basis = '同期订阅费') => Number.isFinite(n) ? n.toFixed(2) + '× ' + basis : '未折算倍数';
         const box = (name, value, note) => '<div class="kpi-box"><span class="kpi-lbl">' + esc(name) +
           '</span><span class="kpi-num mono">' + esc(value) + '</span><span class="kpi-sub">' + esc(note) + '</span></div>';
         const cmp = bill?.comparison;
@@ -1099,7 +1108,7 @@
           box('Antigravity', usd(ag?.totalCostUsd), multiple(ag?.roiMultiple) + (ag?.partialArchiveCoverage ? ' · 部分归档' : '')) +
           '</div><div class="kpi-sub">同期等效 API 估算，非实际扣款 · DeepSeek 余额 ' + esc(dsBalance) + '</div>' +
           (bill?.partial ? '<div class="kpi-sub">部分 Codex 日志不可读</div>' : '');
-        function provider(usage) {
+        function provider(usage, source) {
           if (!usage) return '<div class="empty-box">暂无账单数据</div>';
           const m = usage.month;
           const hit = m.cacheHitRatePct == null ? '—' : m.cacheHitRatePct.toFixed(1) + '%';
@@ -1114,8 +1123,11 @@
               '</strong><span class="mono">' + esc(fmtTok(p.tokens) + ' · ' + price) + '</span></div>' +
               '<div class="bar-bg"><div class="bar-fg" style="width:' + share + '%"></div></div></div>';
           }).join('');
+          const fee = source?.autoMonthly
+            ? (usage.monthlyUsd == null ? '暂无月费参考' : '参考月费 ' + usd(usage.monthlyUsd))
+            : (usage.monthlyUsd === 0 ? '已关闭倍数' : '实付月费 ' + usd(usage.monthlyUsd));
           return '<div class="hero-split">' +
-            box('本月等效 API 成本', usd(m.costUsd), multiple(m.roiMultiple) + ' · 月费基准 ' + usd(usage.monthlyUsd)) +
+            box('本月等效 API 成本', usd(m.costUsd), multiple(m.roiMultiple, '月费') + ' · ' + fee) +
             box('缓存命中率', hit, '缓存节省 ' + usd(m.savingsUsd) + ' · 读取 ' + fmtTok(m.cached)) + '</div>' +
             '<div class="bill-periods">' + periods + '</div><span class="age">本月输入 ' + esc(fmtTok(m.input)) +
             '（含缓存） · 输出 ' + esc(fmtTok(m.output)) + '</span>' +
@@ -1124,8 +1136,8 @@
             (m.unpricedTokens ? ' · 未计价 ' + esc(fmtTok(m.unpricedTokens)) + ' Token' : '') +
             (usage.partial ? ' · 仅含已读日志' : '') + '</span>';
         }
-        $('billCodex').innerHTML = provider(bill);
-        $('billingBody').innerHTML = provider(agBill);
+        $('billCodex').innerHTML = provider(bill, latest?.codex);
+        $('billingBody').innerHTML = provider(agBill, latest?.antigravity);
       }
 
       function render(data, nowOpt, opts) {
@@ -1157,16 +1169,17 @@
         $("cxResetCards").textContent = !dates ? "重置卡 · 待同步" : dates.length
           ? "重置卡 " + dates.length + " 张 · 到期 " + dates.join("、") : "暂无可用重置卡";
         if (cx.status === "ok") {
-          var cxLive = cx.source === "live", cxAnyExp = windowExpired(cx.primary, now) || windowExpired(cx.secondary, now);
+          var cxLive = cx.source === "live", cxAnyExp = periods(cx, true).some(p => windowExpired(p.w, now));
           $("cxSrc").className = cxLive && !cxAnyExp ? "tag ok" : (cxAnyExp ? "tag warn" : "tag");
           $("cxSrc").textContent = cxLive && !cxAnyExp ? "官方精确" : (cxAnyExp ? "待同步" : "本地日志");
-          $("cxPlan").textContent = (cx.planType || "PLUS").toUpperCase();
+          $("cxPlan").textContent = cx.planLabel || (cx.planType || "未知套餐").toUpperCase();
           $("cxAge").textContent = fmtAge(cx.snapshotAt, now);
-          $("cxRows").innerHTML = renderCodexTile("5 小时", "5h", cx.primary, now, warn) + '<div class="v-div"></div>' + renderCodexTile("每周", "每周", cx.secondary, now, warn);
+          $("cxRows").innerHTML = periods(cx, true).map(p =>
+            renderCodexTile(p.title, p.compact, p.w, now, warn)).join('<div class="v-div"></div>');
         } else {
           $("cxSrc").className = cx.status === "error" ? "tag danger" : "tag";
           $("cxSrc").textContent = cx.status === "error" ? "读取失败" : "无日志";
-          $("cxPlan").textContent = "PLUS"; $("cxAge").textContent = "";
+          $("cxPlan").textContent = "未知套餐"; $("cxAge").textContent = "";
           $("cxRows").innerHTML = '<div class="empty-box" style="grid-column:span 3">' + esc(cx.error || "暂无 ChatGPT 会话记录") + '</div>';
         }
 
@@ -1176,14 +1189,17 @@
           var fh = ag.fiveHour || {}, wk = ag.weekly || {};
           var fhOff = fh.quotaSource === "official" && !windowExpired(fh, now);
           var wkOff = wk.quotaSource === "official" && !windowExpired(wk, now);
-          if (fhOff && wkOff) { $("agSrc").className = "tag blue"; $("agSrc").textContent = "官方精确"; }
-          else if (fh.officialDisabled && wkOff) { $("agSrc").className = "tag blue"; $("agSrc").textContent = "官方周额度"; }
+          var geminiPeriods = periods(ag);
+          if (!geminiPeriods.length) { $("agSrc").className = "tag"; $("agSrc").textContent = "未启用"; }
+          else if (fhOff && wkOff) { $("agSrc").className = "tag blue"; $("agSrc").textContent = "官方精确"; }
+          else if ((fh.officialDisabled || geminiPeriods.length === 1) && wkOff) { $("agSrc").className = "tag blue"; $("agSrc").textContent = "官方周额度"; }
+          else if (geminiPeriods.length === 1 && fhOff) { $("agSrc").className = "tag blue"; $("agSrc").textContent = "官方精确"; }
           else if (fhOff || wkOff) { $("agSrc").className = "tag warn"; $("agSrc").textContent = "混合回退"; }
           else if (ag.officialStale) { $("agSrc").className = "tag warn"; $("agSrc").textContent = "官方待刷新"; }
           else { $("agSrc").className = "tag"; $("agSrc").textContent = (fh.quotaSource === "cap" || wk.quotaSource === "cap") ? "参考上限" : "本地统计"; }
           if ($("agRefBtn")) $("agRefBtn").className = "btn-mini" + (ag.officialStale ? " warn" : "");
           var agTier = ag.planTier ? ag.planTier.replace(/^Google\s+(?:AI\s+)?/i, "").trim().toUpperCase() : "";
-          $("agPlan").textContent = agTier || "PRO";
+          $("agPlan").textContent = ag.planLabel || agTier || "未知套餐";
           $("agAge").textContent = fmtAge(ag.officialSnapshotAt, now);
 
           function renderAgTile(label, capLabel, win, isFiveHour) {
@@ -1201,7 +1217,9 @@
             if (win.officialDisabled) rstTok = "官方未启用该窗口 · 本地统计";
             return renderArcGauge(label, fmtTok(win.netTokens) + "<small>净Token</small>", "", 0, "#555555", rstTok, win.resetsAt, null, "Token", false);
           }
-          $("agRows").innerHTML = renderAgTile("Gemini 5 小时", "5h", fh, true) + '<div class="v-div"></div>' + renderAgTile("Gemini 每周", "每周", wk, false);
+          $("agRows").innerHTML = geminiPeriods.map(p =>
+            renderAgTile("Gemini " + p.title, p.compact, p.w || {}, p.short)).join('<div class="v-div"></div>') ||
+            '<div class="empty-box" style="grid-column:1/-1">未启用 Gemini 额度</div>';
 
           function renderTpRow(name, tp, isFiveHour) {
             if (!tp || tp.remainingPercent == null) return '<div class="tp-row"><span class="tp-name">' + esc(name) + '</span><span class="tp-val muted">暂无配额</span></div>';
@@ -1211,10 +1229,11 @@
             var tpRst = isValidTs(tp.resetsAt) ? "重置 " + fmtReset(tp.resetsAt) : "重置未知";
             return '<div class="tp-row"><span class="tp-name">' + esc(name) + '</span><div class="tp-bar-track"><div class="tp-bar-fill" style="width:' + Math.max(0, Math.min(100, rem)) + '%"></div></div><span class="tp-val mono">' + Math.round(rem) + '% · ' + esc(tpRst) + '</span></div>';
           }
-          var tp5 = ag.thirdParty && ag.thirdParty.fiveHour, tpw = ag.thirdParty && ag.thirdParty.weekly, l1 = ag.last1h || {};
+          var tpRows = periods(ag.thirdParty).map(p => renderTpRow("3P " + p.compact, p.w, p.short)).join("");
+          var l1 = ag.last1h || {};
           $("agSub").style.display = "";
           $("agSub").innerHTML =
-            '<div class="ag-subcell"><div class="sub-title">3P 共享池</div>' + renderTpRow("3P 5h", tp5, true) + renderTpRow("3P 周", tpw, false) + '</div>' +
+            (tpRows ? '<div class="ag-subcell"><div class="sub-title">3P 共享池</div>' + tpRows + '</div>' : '') +
             '<div class="ag-subcell"><div class="sub-title">近 1h 全模型消耗</div><div class="oneh-metrics">' +
               '<div class="oneh-item"><span class="oneh-k">净 Token</span><span class="oneh-v mono">' + esc(fmtTok(l1.netTokens ?? 0)) + '</span></div>' +
               '<div class="oneh-item"><span class="oneh-k">估算费用</span><span class="oneh-v mono">$' + Number(l1.estimatedCostUsd ?? 0).toFixed(2) + '</span></div>' +
@@ -1223,11 +1242,13 @@
         } else {
           $("agSrc").className = ag.status === "error" ? "tag danger" : "tag";
           $("agSrc").textContent = ag.status === "error" ? "读取失败" : "无数据";
-          $("agPlan").textContent = "PRO"; $("agAge").textContent = "";
+          $("agPlan").textContent = "未知套餐"; $("agAge").textContent = "";
           $("agRows").innerHTML = '<div class="empty-box" style="grid-column:span 3">' + esc(ag.error || "暂无 Antigravity 数据") + '</div>';
           $("agSub").style.display = "none";
         }
 
+        $("cxPlan").title = $("cxPlan").textContent;
+        $("agPlan").title = $("agPlan").textContent;
         renderBurnChart(data, now);
 
         /* 3. DeepSeek */
@@ -1266,19 +1287,16 @@
         }
 
         /* 4. Reset Timeline */
-        var tlItems = [
-          { label: "Codex 5h", win: cx.primary, ms: 5 * 3600000, col: "var(--cx-mark)" },
-          { label: "Gemini 5h", win: ag.fiveHour, ms: 5 * 3600000, col: "var(--ag-mark)" },
-          { label: "Codex 周", win: cx.secondary, ms: 7 * 86400000, col: "var(--cx-mark)" },
-          { label: "Gemini 周", win: ag.weekly, ms: 7 * 86400000, col: "var(--ag-mark)" }
-        ].filter(function (x) { return x.win; }).map(function (x) {
-          var w = x.win, hasR = isValidTs(w.resetsAt), exp = windowExpired(w, now), rem = w.remainingPercent != null ? Number(w.remainingPercent) : null;
+        var thirdParty = periods(ag.thirdParty).map(p => ({ ...p, thirdParty: true, label: "3P " + p.compact, accent: "var(--ag-mark)" }));
+        var tlItems = trendPools(cx, ag).concat(thirdParty).filter(x => x.w).map(function (x) {
+          var w = x.w, hasR = isValidTs(w.resetsAt), exp = windowExpired(w, now), rem = w.remainingPercent != null ? Number(w.remainingPercent) : null;
           var prog = hasR && !exp ? Math.max(4, Math.min(100, (1 - (w.resetsAt - now) / x.ms) * 100)) : 100;
           return {
             label: x.label,
-            col: rem != null ? barColor(rem, warn, x.col) : "#555555",
+            col: rem != null ? barColor(rem, warn, x.accent) : "#555555",
             prog: prog,
-            time: exp ? "已重置 · 待同步" : (hasR ? fmtCd(w.resetsAt, now) + " 后" : "待机"),
+            time: x.thirdParty && !hasR ? (rem === 100 ? "100% 待机" : "重置未知")
+              : exp ? "已重置 · 待同步" : (hasR ? fmtCd(w.resetsAt, now) + " 后" : "待机"),
             sort: hasR && !exp ? w.resetsAt : 9e18
           };
         }).sort(function (a, b) { return a.sort - b.sort; });
@@ -1360,16 +1378,16 @@
         var now = Date.now(), cx = latest.codex || {}, ag = latest.antigravity || {}, ds = latest.deepseek || {};
         var lines = ["[AI 配额实况]"];
         if (cx.status === "ok") {
-          var p5 = cx.primary && cx.primary.remainingPercent != null && !windowExpired(cx.primary, now) ? Math.round(Number(cx.primary.remainingPercent)) + "%" : "待同步";
-          var pw = cx.secondary && cx.secondary.remainingPercent != null && !windowExpired(cx.secondary, now) ? Math.round(Number(cx.secondary.remainingPercent)) + "%" : "待同步";
-          lines.push("- Codex: 5h " + p5 + " | 周 " + pw);
+          appendQuota("Codex", periods(cx, true));
         }
         if (ag.status === "ok") {
-          var g5 = ag.fiveHour && ag.fiveHour.remainingPercent != null && !windowExpired(ag.fiveHour, now) ? ag.fiveHour.remainingPercent + "%" : "--";
-          var gw = ag.weekly && ag.weekly.remainingPercent != null && !windowExpired(ag.weekly, now) ? ag.weekly.remainingPercent + "%" : "--";
-          lines.push("- Antigravity Gemini: 5h " + g5 + " | 周 " + gw);
-          var tpw = ag.thirdParty && ag.thirdParty.weekly;
-          if (tpw && tpw.remainingPercent != null && !windowExpired(tpw, now)) lines.push("- Antigravity 3P 周池: " + tpw.remainingPercent + "%");
+          appendQuota("Antigravity Gemini", periods(ag));
+          appendQuota("Antigravity 3P", periods(ag.thirdParty).filter(p => p.w));
+        }
+        function appendQuota(label, windows) {
+          if (windows.length) lines.push("- " + label + ": " + windows.map(({ compact, w }) =>
+            compact + " " + (w?.remainingPercent != null && !windowExpired(w, now) ?
+              Math.round(w.remainingPercent) + "%" : "待同步")).join(" | "));
         }
         if (ds.status === "ok" && ds.balances && ds.balances.length) {
           var b = ds.balances.find(function (x) { return x.currency === "CNY"; }) || ds.balances[0];
@@ -1397,8 +1415,12 @@
         if ($("dsClearChk")) $("dsClearChk").checked = false;
         $("dsLow").value = cfg.deepseekLowBalance ?? 10;
         $("cxWarn").value = cfg.codexWarnRemainingPct ?? 20;
-        $("subUsd").value = cfg.subscriptionUsd ?? 20;
-        $("cxSubUsd").value = cfg.codexSubscriptionUsd ?? 20;
+        function showPrice(id, source, automatic, amount) {
+          $(id).placeholder = source?.suggestedMonthlyUsd == null ? "自动 · 暂无参考价" : "自动 · $" + source.suggestedMonthlyUsd;
+          $(id).value = automatic ? "" : amount ?? "";
+        }
+        showPrice("subUsd", latest?.antigravity, cfg.antigravityAutoMonthly, cfg.subscriptionUsd);
+        showPrice("cxSubUsd", latest?.codex, cfg.codexAutoMonthly, cfg.codexSubscriptionUsd);
         $("hotkeyIn").value = cfg.hotkey ?? "Ctrl+Alt+Q";
         $("ag5Cap").value = ag.fiveHourCapUsd ?? 0;
         $("agWCap").value = ag.weeklyCapUsd ?? 0;
@@ -1434,6 +1456,8 @@
         var body = {
           deepseekLowBalance: numField("dsLow", cfg.deepseekLowBalance ?? 10, 0),
           codexWarnRemainingPct: numField("cxWarn", cfg.codexWarnRemainingPct ?? 20, 0, 100),
+          antigravityAutoMonthly: String($("subUsd").value).trim() === "",
+          codexAutoMonthly: String($("cxSubUsd").value).trim() === "",
           subscriptionUsd: numField("subUsd", cfg.subscriptionUsd ?? 20, 0, 10000),
           codexSubscriptionUsd: numField("cxSubUsd", cfg.codexSubscriptionUsd ?? 20, 0, 10000),
           hotkey: String($("hotkeyIn").value || "").trim(),

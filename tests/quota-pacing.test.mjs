@@ -362,20 +362,28 @@ test('Antigravity status isolates Gemini and Claude, with all models in last1h',
     assert.equal(noThirdPartyReset.thirdParty.fiveHour.estimatedCostUsd, null);
 
     const localConfig = { fiveHourCapUsd: 0.04, weeklyCapUsd: 0.04 };
-    for (const unavailable of [
-      { ...snapshot, status: 'error' },
-      { ...snapshot, buckets: snapshot.buckets.map(bucket => ({ ...bucket, resetsAt: NOW })) },
-    ]) {
-      const local = await getStatus(20, unavailable, localConfig);
-      for (const [window, windowMs] of [[local.fiveHour, 5 * HOUR], [local.weekly, WEEK]]) {
-        assert.equal(window.quotaSource, 'cap');
-        assert.equal(window.remainingPercent, 54.6);
-        assert.notEqual(window.pacing.status, 'idle');
-        assert.deepEqual(window.pacing, computeWindowPacing({
-          ...window, now: NOW, windowMs, cycleStartMs: window.windowStart,
-        }));
-      }
+    const local = await getStatus(20, { ...snapshot, status: 'error' }, localConfig);
+    for (const [window, windowMs] of [[local.fiveHour, 5 * HOUR], [local.weekly, WEEK]]) {
+      assert.equal(window.quotaSource, 'cap');
+      assert.equal(window.remainingPercent, 54.6);
+      assert.notEqual(window.pacing.status, 'idle');
+      assert.deepEqual(window.pacing, computeWindowPacing({
+        ...window, now: NOW, windowMs, cycleStartMs: window.windowStart,
+      }));
     }
+
+    // A known official reset must not turn into a fresh local budget.
+    const elapsed = await getStatus(20, {
+      ...snapshot, buckets: snapshot.buckets.map(bucket => ({ ...bucket, resetsAt: NOW })),
+    }, localConfig);
+    for (const window of [elapsed.fiveHour, elapsed.weekly]) {
+      assert.equal(window.quotaSource, 'official');
+      assert.equal(window.isExpired, true);
+      assert.equal(window.resetsAt, NOW);
+      assert.equal(window.remainingPercent, 90);
+      assert.equal(window.pacing.status, 'idle');
+    }
+    assert.equal(elapsed.insights.periodStartMs, local.insights.periodStartMs);
 
     const earlierHour = new Date(hourStart - HOUR);
     const earlierDate = [earlierHour.getFullYear(), earlierHour.getMonth() + 1, earlierHour.getDate()]

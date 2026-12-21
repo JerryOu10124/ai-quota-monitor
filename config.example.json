@@ -16,6 +16,8 @@
   "hotkey": "Ctrl+Alt+Q",
   "pillHoverOpenFlyout": false,
   "codexSubscriptionUsd": 20,
+  "codexAutoMonthly": true,
+  "antigravityAutoMonthly": true,
   "subscriptionUsd": 20,
   "antigravity": {
     "dataDir": "",

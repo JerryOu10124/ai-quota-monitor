@@ -414,6 +414,7 @@ function Set-TrayState([string]$Color, [string]$Tip) {
 }
 
 $script:NoticeState = @{}
+$script:NoticeContexts = @{}
 function Show-TrayNotice([string]$Source, [string]$Message, [int]$Severity = 1) {
     $now = [DateTime]::UtcNow
     if ($script:LastNotice.ContainsKey($Source)) {
@@ -427,7 +428,7 @@ function Show-TrayNotice([string]$Source, [string]$Message, [int]$Severity = 1) 
     $script:LastNotice[$Source] = @{ At = $now; Severity = $Severity }
 }
 
-function Update-WindowRecoveryAlert([string]$Key, [string]$Label, $win, [double]$warnPct, [long]$nowMs) {
+function Update-WindowRecoveryAlert([string]$Key, [string]$Label, $win, [double]$warnPct, [long]$nowMs, [string]$plan) {
     if (-not $win) { return }
     $expired = Test-WindowExpired $win $nowMs
     $rem = if (Test-FiniteNumber $win.remainingPercent) { [double]$win.remainingPercent } else { $null }
@@ -437,12 +438,12 @@ function Update-WindowRecoveryAlert([string]$Key, [string]$Label, $win, [double]
     $curState = if ($rem -le 10.0) { 'danger' } elseif ($rem -le $warnPct) { 'warn' } else { 'ok' }
     if ($script:NoticeState.ContainsKey($Key)) {
         $prev = $script:NoticeState[$Key]
-        $allowRecovery = ($prev.QuotaSource -eq $curSrc) -and ((-not $Key.StartsWith('ag')) -or $curSrc -eq 'official')
+        $allowRecovery = ($prev.Plan -eq $plan) -and ($prev.QuotaSource -eq $curSrc) -and ((-not $Key.StartsWith('Ag')) -or $curSrc -eq 'official')
         if ($allowRecovery -and ($prev.State -in @('warn', 'danger')) -and $curState -eq 'ok' -and $prev.ResetAt -gt 0 -and $curReset -gt 0 -and $curReset -ne $prev.ResetAt -and $rem -ge 80.0) {
             Show-TrayNotice ($Key + '_recovery') ("$Label 配额已满血恢复 (${rem}%)") 0
         }
     }
-    $script:NoticeState[$Key] = @{ State = $curState; ResetAt = $curReset; QuotaSource = $curSrc }
+    $script:NoticeState[$Key] = @{ State = $curState; ResetAt = $curReset; QuotaSource = $curSrc; Plan = $plan }
 }
 
 function Send-ResetCardNotices($Expiries, [long]$NowMs, [string]$StatePath) {
@@ -515,25 +516,25 @@ function Update-TraySummary($Status) {
     $cx = $Status.codex
     if ($cx -and $cx.status -eq 'ok') {
         $cxParts = @()
-        foreach ($item in @(@{ k = '5h'; w = $cx.primary; thr = 1.0 }, @{ k = 'W'; w = $cx.secondary; thr = 12.0 })) {
-            $w = $item.w
+        foreach ($item in (Get-QuotaPeriods $cx 'Cx')) {
+            $w = $item.Win
             if ($null -eq $w -or $null -eq $w.remainingPercent) { continue }
             $hasReset = Test-ValidTimestamp $w.resetsAt
             $expired = [bool]$w.isExpired -or ($hasReset -and ($nowMs -ge [double]$w.resetsAt))
             if ($expired) {
-                $cxParts += ("{0}:待同步" -f $item.k)
+                $cxParts += ("{0}:待同步" -f $item.Compact)
                 continue
             }
             $rem = [math]::Round([double]$w.remainingPercent)
-            $cxParts += ("{0}:{1}%" -f $item.k, $rem)
+            $cxParts += ("{0}:{1}%" -f $item.Compact, $rem)
             if ($rem -le 10) {
                 $color = 'red'
-                . $setNotice 'codex' 2 0 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+                . $setNotice 'codex' 2 0 "ChatGPT $($item.Compact) 剩余额度较低 (${rem}%)"
             } elseif ($rem -le $warn) {
                 if ($color -eq 'green') { $color = 'amber' }
-                . $setNotice 'codex' 1 9e18 "ChatGPT $($item.k) 剩余额度较低 (${rem}%)"
+                . $setNotice 'codex' 1 9e18 "ChatGPT $($item.Compact) 剩余额度较低 (${rem}%)"
             }
-            . $evalPacing 'codex' ("ChatGPT $($item.k)") $w $item.thr
+            . $evalPacing 'codex' ("ChatGPT $($item.Compact)") $w $item.Threshold
         }
         if ($cxParts.Count -gt 0) {
             $lines += ('GPT ' + ($cxParts -join ' '))
@@ -548,13 +549,18 @@ function Update-TraySummary($Status) {
     $ag = $Status.antigravity
     if ($ag -and $ag.status -eq 'ok') {
         $agParts = @()
-        foreach ($item in @(@{ k = '5h'; lbl = 'Antigravity 5h'; w = $ag.fiveHour; thr = 1.0 }, @{ k = 'W'; lbl = 'Antigravity 周'; w = $ag.weekly; thr = 12.0 })) {
-            $w = $item.w
+        foreach ($item in (Get-QuotaPeriods $ag 'Ag')) {
+            $w = $item.Win
+            $item.lbl = 'Antigravity ' + $item.Compact
             if (-not $w) { continue }
+            if (Test-WindowExpired $w $nowMs) {
+                $agParts += ("{0}:待同步" -f $item.Compact)
+                continue
+            }
             if ($null -ne $w.remainingPercent) {
                 $rem = [math]::Round([double]$w.remainingPercent)
-                $agParts += ("{0}:{1}%" -f $item.k, $rem)
-                $winUsable = ($w.quotaSource -eq 'official' -or $w.quotaSource -eq 'cap') -and -not $w.isExpired -and (-not (Test-ValidTimestamp $w.resetsAt) -or $nowMs -lt [double]$w.resetsAt)
+                $agParts += ("{0}:{1}%" -f $item.Compact, $rem)
+                $winUsable = $w.quotaSource -eq 'official' -or $w.quotaSource -eq 'cap'
                 if ($winUsable) {
                     if ($rem -le 10) {
                         $color = 'red'
@@ -563,10 +569,10 @@ function Update-TraySummary($Status) {
                         if ($color -eq 'green') { $color = 'amber' }
                         . $setNotice 'antigravity' 1 9e18 "$($item.lbl) 剩余额度较低 (${rem}%)"
                     }
-                    . $evalPacing 'antigravity' $item.lbl $w $item.thr
+                    . $evalPacing 'antigravity' $item.lbl $w $item.Threshold
                 }
             } else {
-                $agParts += ("{0}:{1}" -f $item.k, (Format-CompactTokens ([double]$w.netTokens)))
+                $agParts += ("{0}:{1}" -f $item.Compact, (Format-CompactTokens ([double]$w.netTokens)))
             }
         }
         $lines += if ($agParts.Count -gt 0) { 'AGY ' + ($agParts -join ' ') } else { 'AGY 无数据' }
@@ -594,17 +600,35 @@ function Update-TraySummary($Status) {
     }
 
     Set-TrayState $color ($lines -join "`n")
-    if ($cx -and $cx.status -eq 'ok') {
-        Update-WindowRecoveryAlert 'cx5' 'Codex 5h' $cx.primary $warn $nowMs
-        Update-WindowRecoveryAlert 'cxw' 'Codex 周' $cx.secondary $warn $nowMs
-    }
-    if ($ag -and $ag.status -eq 'ok') {
-        Update-WindowRecoveryAlert 'ag5' 'Gemini 5h' $ag.fiveHour $warn $nowMs
-        Update-WindowRecoveryAlert 'agw' 'Gemini 周' $ag.weekly $warn $nowMs
+    foreach ($prefix in 'Cx','Ag') {
+        $pool = if ($prefix -eq 'Cx') { $cx } else { $ag }
+        if ($pool.status -ne 'ok') { continue }
+        $entries = @(Get-QuotaPeriods $pool $prefix)
+        $context = if ($pool.noticeContext) { $pool.noticeContext } else { "$($pool.planLabel)/$($entries.Slot -join ',')" }
+        if ($script:NoticeContexts[$prefix] -ne $context) {
+            # Clear only this provider's remembered state before dispatching any new alerts.
+            $source = if ($prefix -eq 'Cx') { 'codex' } else { 'antigravity' }
+            $script:LastNotice.Remove($source)
+            foreach ($slot in '5h','Wk') {
+                $script:NoticeState.Remove($prefix + $slot)
+                $script:LastNotice.Remove($prefix + $slot + '_recovery')
+                $script:IslandSeen.Remove($prefix + $slot)
+            }
+            $script:NoticeContexts[$prefix] = $context
+        }
+        foreach ($id in '5h','Wk') {
+            if ($id -notin $entries.Slot) { $script:NoticeState.Remove($prefix + $id) }
+        }
+        foreach ($entry in $entries) {
+            $label = $entry.Provider + ' ' + $entry.Compact
+            Update-WindowRecoveryAlert $entry.Id $label $entry.Win $warn $nowMs $pool.planLabel
+        }
     }
     foreach ($n in $notices.GetEnumerator()) { Show-TrayNotice $n.Key $n.Value.Message $n.Value.Severity }
     try {
-        Send-ResetCardNotices $Status.codex.resetCardExpiries $nowMs (Join-Path $PSScriptRoot 'data\reset-card-notices.txt')
+        if ($null -ne $Status.codex.resetCardExpiries) {
+            Send-ResetCardNotices $Status.codex.resetCardExpiries $nowMs (Join-Path $PSScriptRoot 'data\reset-card-notices.txt')
+        }
     } catch { Write-TrayLog 'Unable to process Codex reset card reminders.' }
 }
 
@@ -760,24 +784,25 @@ function Apply-GlobalHotkey([string]$HotkeyText) {
     }
 }
 
-function Copy-QuotaSummary {
-    $st = $script:LatestStatus
-    if (-not $st) { return $false }
-    $nowMs = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+function Format-QuotaSummary($st, [long]$nowMs) {
     $lines = @('[AI 配额实况]')
-    if ($st.codex -and $st.codex.status -eq 'ok') {
-        $p5 = if ($st.codex.primary -and (Test-FiniteNumber $st.codex.primary.remainingPercent) -and -not (Test-WindowExpired $st.codex.primary $nowMs)) { "$([math]::Round([double]$st.codex.primary.remainingPercent))%" } else { '待同步' }
-        $pw = if ($st.codex.secondary -and (Test-FiniteNumber $st.codex.secondary.remainingPercent) -and -not (Test-WindowExpired $st.codex.secondary $nowMs)) { "$([math]::Round([double]$st.codex.secondary.remainingPercent))%" } else { '待同步' }
-        $lines += "- Codex: 5h $p5 | 周 $pw"
-    }
-    if ($st.antigravity -and $st.antigravity.status -eq 'ok') {
-        $g5 = if ($st.antigravity.fiveHour -and (Test-FiniteNumber $st.antigravity.fiveHour.remainingPercent) -and -not (Test-WindowExpired $st.antigravity.fiveHour $nowMs)) { "$($st.antigravity.fiveHour.remainingPercent)%" } else { '--' }
-        $gw = if ($st.antigravity.weekly -and (Test-FiniteNumber $st.antigravity.weekly.remainingPercent) -and -not (Test-WindowExpired $st.antigravity.weekly $nowMs)) { "$($st.antigravity.weekly.remainingPercent)%" } else { '--' }
-        $lines += "- Antigravity Gemini: 5h $g5 | 周 $gw"
-        $tpw = if ($st.antigravity.thirdParty) { $st.antigravity.thirdParty.weekly } else { $null }
-        if ($tpw -and (Test-FiniteNumber $tpw.remainingPercent)) {
-            $lines += "- Antigravity 3P 周池: $($tpw.remainingPercent)%"
+    foreach ($provider in @(
+        @{ Pool=$st.codex; Prefix='Cx'; Label='Codex' },
+        @{ Pool=$st.antigravity; Prefix='Ag'; Label='Antigravity Gemini' },
+        @{ Pool=$st.antigravity.thirdParty; Prefix='Tp'; Label='Antigravity 3P' }
+    )) {
+        if ($provider.Prefix -eq 'Tp') {
+            if ($st.antigravity.status -ne 'ok') { continue }
+        } elseif ($provider.Pool.status -ne 'ok') { continue }
+        $parts = foreach ($entry in (Get-QuotaPeriods $provider.Pool $provider.Prefix)) {
+            $win = $entry.Win
+            if (!$win -and $provider.Prefix -eq 'Tp') { continue }
+            $value = if ((Test-FiniteNumber $win.remainingPercent) -and !(Test-WindowExpired $win $nowMs)) {
+                '{0:0}%' -f [double]$win.remainingPercent
+            } else { '待同步' }
+            $entry.Compact + ' ' + $value
         }
+        if ($parts) { $lines += "- $($provider.Label): " + ($parts -join ' | ') }
     }
     if ($st.deepseek -and $st.deepseek.status -eq 'ok' -and $st.deepseek.balances -and $st.deepseek.balances.Count -gt 0) {
         $b = $st.deepseek.balances | Where-Object { $_.currency -eq 'CNY' } | Select-Object -First 1
@@ -786,7 +811,12 @@ function Copy-QuotaSummary {
         $days = if ($st.deepseek.insights -and (Test-FiniteNumber $st.deepseek.insights.estimatedDaysLeft)) { " (约可用 $($st.deepseek.insights.estimatedDaysLeft) 天)" } else { '' }
         $lines += ("- DeepSeek: $sym{0:0.00}$days" -f [double]$b.totalBalance)
     }
-    $text = $lines -join "`r`n"
+    return $lines -join "`r`n"
+}
+
+function Copy-QuotaSummary {
+    if (-not $script:LatestStatus) { return $false }
+    $text = Format-QuotaSummary $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
     $ok = $false
     for ($i = 0; $i -lt 3; $i++) {
         try {
@@ -1611,7 +1641,11 @@ try {
         }
         $script:TickCounter++
         if ($script:TickCounter % 2 -eq 0) {
+            $beforeCountdown = $script:LastWpfBoundaryKey
             Update-WpfCountdowns $script:FlyoutWin $script:LatestStatus
+            if ($beforeCountdown -ne $script:LastWpfBoundaryKey -and -not $script:IsOffline) {
+                Update-TraySummary $script:LatestStatus
+            }
             Update-IslandNotice $script:LatestStatus ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())
         }
     })

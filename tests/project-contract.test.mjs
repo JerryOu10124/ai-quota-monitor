@@ -32,7 +32,7 @@ test('first-run server uses project-local state, loopback transport and redacted
   const page = '<title>AI Quota Monitor</title>';
   const quota = { status: 'ok', marker: 'synthetic official quota' };
   await Promise.all([
-    ...['server.mjs', 'lib/deepseek.mjs', 'lib/quota-pacing.mjs'].map(file =>
+    ...['server.mjs', 'lib/plans.mjs', 'lib/deepseek.mjs', 'lib/quota-pacing.mjs'].map(file =>
       fs.copyFile(new URL(file, project), path.join(root, file))),
     write('config.example.json', JSON.stringify({ ...example,
       deepseekApiKey: secret, antigravity: { ...example.antigravity, dataDir: 'fixture' },

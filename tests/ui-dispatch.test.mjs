@@ -65,6 +65,7 @@ function loadUiLogic() {
   let fetchCalls = 0;
   const context = {
     window: windowObj,
+    navigator: { clipboard: { writeText: async text => { windowObj.copied = text; } } },
     document: {
       getElementById(id) {
         if (!elObj[id]) elObj[id] = createElementStub();
@@ -99,6 +100,7 @@ function loadUiLogic() {
   vm.runInNewContext(match[1], context, { filename: 'public/index.html' });
   return {
     logic: windowObj.__AI_QUOTA_LOGIC__,
+    getCopy: () => windowObj.copied,
     elements: elObj,
     paceStubs,
     fetchQueue,
@@ -189,6 +191,67 @@ test('public/index.html preserves Win32 window title and zero external CDN links
   assert.doesNotMatch(HTML, /<link\b[^>]+href\s*=\s*["'](?:https?:)?\/\//i);
   assert.doesNotMatch(HTML, /<script\b[^>]+src\s*=\s*["'](?:https?:)?\/\//i);
   assert.doesNotMatch(HTML, /@import\s+url\(/i);
+});
+
+test('active periods govern cards, charts, alerts, recommendation and clipboard across plan switches', async () => {
+  const now = Date.now(), data = baseStatus(now);
+  const { logic, elements, getCopy } = loadUiLogic();
+  Object.assign(data.codex, { planLabel: 'PRO 100', activeWindows: ['secondary'], primary: null });
+  Object.assign(data.antigravity, { planLabel: 'ULTRA', activeWindows: ['weekly'], thirdParty: { activeWindows: [] } });
+  data.antigravity.fiveHour.remainingPercent = 0;
+  data.antigravity.fiveHour.officialDisabled = true;
+  data.antigravity.fiveHour.quotaSource = 'cap';
+  data.antigravity.weekly.remainingPercent = 47;
+  logic.render(data, now);
+  assert.equal(elements.cxPlan.textContent, 'PRO 100');
+  assert.equal(elements.agPlan.textContent, 'ULTRA');
+  for (const id of ['cxRows', 'agRows', 'poolTabs', 'resetTimeline']) {
+    assert.doesNotMatch(elements[id].innerHTML, /5 小时|5h|v-div/);
+    assert.match(elements[id].innerHTML, /周/);
+  }
+  assert.doesNotMatch(elements.agSub.innerHTML, /3P/);
+  assert.match(elements.dpRecVal.textContent, /Codex.*周 68%/);
+  assert.doesNotMatch(elements.dpUrgentVal.textContent, /5h|5 小时/);
+  await elements.copyBtn.onclick();
+  assert.match(getCopy(), /Codex: 周 68%/);
+  assert.doesNotMatch(getCopy(), /5h|3P/);
+  const dual = baseStatus(now);
+  logic.render(dual, now);
+  assert.match(elements.cxRows.innerHTML, /5 小时.*v-div.*每周/);
+  assert.match(elements.agRows.innerHTML, /5 小时.*v-div.*每周/);
+  assert.match(elements.poolTabs.innerHTML, /codex-5h/);
+  dual.codex.activeWindows = ['primary'];
+  dual.codex.primary.windowMinutes = 1440;
+  dual.codex.planType = null;
+  dual.antigravity.planTier = null;
+  logic.render(dual, now);
+  assert.match(elements.cxRows.innerHTML, /24 小时/);
+  assert.match(elements.poolTabs.innerHTML, /Codex 24h/);
+  assert.equal(elements.cxPlan.textContent, '未知套餐');
+  assert.equal(elements.agPlan.textContent, '未知套餐');
+});
+
+test('monthly cost field can override and re-enable automatic pricing independently', async () => {
+  const { logic, elements, fetchQueue } = loadUiLogic();
+  const data = baseStatus(Date.now());
+  Object.assign(data.config, { codexAutoMonthly: true, antigravityAutoMonthly: false, subscriptionUsd: 75 });
+  data.codex.suggestedMonthlyUsd = 100;
+  logic.render(data);
+  elements.setBtn.onclick();
+  assert.equal(elements.cxSubUsd.value, '');
+  assert.match(elements.cxSubUsd.placeholder, /100/);
+  assert.equal(elements.subUsd.value, 75);
+  elements.cxSubUsd.value = '20';
+  elements.subUsd.value = '';
+  let saved;
+  fetchQueue.push(async (_, init) => {
+    saved = JSON.parse(init.body);
+    return { ok: true, json: async () => data };
+  });
+  await elements.cfgForm.onsubmit();
+  assert.equal(saved.codexAutoMonthly, false);
+  assert.equal(saved.codexSubscriptionUsd, 20);
+  assert.equal(saved.antigravityAutoMonthly, true);
 });
 
 test('computeDispatch ranks pre-reset bottleneck and recommends healthiest official pool excluding DeepSeek', () => {
@@ -474,7 +537,9 @@ test('burn chart, unified monthly provider bills and stale epoch rejection work 
     modelBreakdown: [{ model: 'custom-model', costUsd: 42.5, sharePct: 100, isFallbackRate: true }],
   };
 
-  const month = { costUsd: 42.5, savingsUsd: 120.25, roiMultiple: 18.2, cacheHitRatePct: 81.4,
+  data.codex.autoMonthly = false;
+  data.antigravity.autoMonthly = true;
+  const month = { costUsd: 42.5, savingsUsd: 120.25, roiMultiple: 2.13, cacheHitRatePct: 81.4,
     input: 1000, cached: 814, output: 200, tokens: 1200 };
   data.antigravity.billing = data.codex.billing = {
     month, today: month, week: month, monthlyUsd: 20,
@@ -484,9 +549,10 @@ test('burn chart, unified monthly provider bills and stale epoch rejection work 
   logic.render(data, now);
   assert.match(elements.burnSvg.innerHTML, /<polyline/);
   assert.equal(elements.burnEmpty.style.display, 'none');
-  assert.equal(elements.billingBody.innerHTML, elements.billCodex.innerHTML);
+  assert.match(elements.billCodex.innerHTML, /2\.13× 月费 · 实付月费 \$20\.00/);
   assert.doesNotMatch(elements.billingBody.innerHTML, /WORKSTATION-A|设备分布|近 7 日|model-4/);
-  assert.match(elements.billingBody.innerHTML, /18\.20× 同期订阅费/);
+  assert.match(elements.billingBody.innerHTML, /2\.13× 月费 · 参考月费 \$20\.00/);
+  assert.match(elements.billSummary.innerHTML, /18\.20× 同期订阅费/);
   assert.match(elements.billingBody.innerHTML, /81\.4%/);
   assert.match(elements.billingBody.innerHTML, /今日 Token.*本周 Token.*本月 Token/);
   assert.match(elements.billingBody.innerHTML, /custom-model \(估算价\)/);

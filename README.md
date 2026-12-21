@@ -11,9 +11,11 @@
 
 ### 核心特性
 
-- **账单**：总览按 Antigravity 本期时间段对比两款订阅，DeepSeek 单列账户余额。Codex 与 Antigravity 详情页按本地时间汇总今日、本周（周一起算）和本月用量，展示本月等效成本、同期订阅费倍数、缓存命中率和费用前五的模型。输入包含缓存读取。Codex 按 [OpenAI 标准 API 定价](https://developers.openai.com/api/docs/pricing/) 估算，缓存写入按 30 分钟计算，未匹配价格的模型只统计用量。Antigravity 按模型费率估算，未匹配时标注估算价。两款订阅的月费基准各自默认为 20 美元，可在设置中修改或填 0 关闭倍数。估算不代表实际扣款。
+- **自动适配套餐**。Codex 按实际周期显示剩余额度。Pro 100 等只返回周额度的账号会显示一条全宽进度条，双周期账号保留两栏。Antigravity 按官方启用的周期显示 Gemini 和第三方配额，临时缺数时保留可用的本地估算。未获取到套餐名称时显示“未知套餐”。
 
-- **原生黑曜石 Bento 浮窗（WPF Flyout）**：无浏览器标题栏、深色毛玻璃双列卡片，点击托盘图标即可从右下角丝滑弹出，支持拖动、置顶与设置保存。
+- **账单**：总览按 Antigravity 本期时间段对比两款订阅，倍数按同期订阅费（月费 × 同期天数 ÷ 30）计算，DeepSeek 单列账户余额。Codex 与 Antigravity 详情页按本地时间汇总今日、本周（周一起算）和本月用量，展示本月等效成本、完整月费倍数（本月等效成本 ÷ 月费）、缓存命中率和费用前五的模型。输入包含缓存读取。Codex 按 [OpenAI 标准 API 定价](https://developers.openai.com/api/docs/pricing/) 估算，缓存写入按 30 分钟计算，未匹配价格的模型只统计用量。Antigravity 按模型费率估算，未匹配时标注估算价。两款订阅均可在设置中留空使用美国公开月费参考价，输入实付金额覆盖或填 0 关闭倍数。无法确定档位时不自动计算倍数。旧版保存的默认 20 美元按自动处理，其他有效金额沿用手动设置。估算不代表实际扣款。
+
+- **原生黑曜石 Bento 浮窗（WPF Flyout）**：无浏览器标题栏、深色毛玻璃自适应卡片，点击托盘图标即可从右下角丝滑弹出，支持拖动、置顶与设置保存。
 - **桌面迷你悬浮胶囊（Mini Capsule）**：超薄单行胶囊常驻屏幕角落，随时抬眼查看 `GPT / AGY / DS` 核心余量，单击展开完整面板。
 - **Tri-Arc AI 棱镜托盘图标**：三色弧形进度徽标（正常态三色棱镜 / 预警琥珀金 / 告急珊瑚红），鼠标悬停直显摘要，低额度自动气泡提醒。
 - **内置网页兜底面板**：访问本地 `http://127.0.0.1:18765` 即可使用与桌面端一致的深色仪表盘（支持 `macOS` / `Linux` 以 `--web` 模式运行）。
@@ -25,8 +27,8 @@
 
 | 平台 | 展示内容 | 数据来源 | 零配置条件 |
 | :--- | :--- | :--- | :--- |
-| **ChatGPT (Codex)** | **5 小时 & 每周官方剩余 % + 精确重置倒计时** | 优先通过 `codex app-server` (`account/rateLimits/read`) 实时获取官方配额，离线/不可用时自动回退只读 `~/.codex/sessions` 与 `archived_sessions` 最新快照 | 本机已登录 Codex 桌面端或使用过 Codex CLI 即自动识别 |
-| **Antigravity (AGY)** | **5 小时 & 每周官方剩余 % + 3P 模型周余量 + 重置时间 + 净 Token** | 每 5 分钟后台静默运行 `agy -p "/quota" --output-format json`，通过 Win32 Job Object 隔离，无需 ConPTY，不调用模型、不消耗模型 Token，支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即自动同步 |
+| **ChatGPT (Codex)** | **可用周期的官方剩余比例和重置倒计时** | 优先通过 `codex app-server` (`account/rateLimits/read`) 实时获取官方配额，离线/不可用时自动回退只读 `~/.codex/sessions` 与 `archived_sessions` 最新快照 | 本机已登录 Codex 桌面端或使用过 Codex CLI 即自动识别 |
+| **Antigravity (AGY)** | **已启用的 Gemini 和 3P 周期余量、重置时间、净 Token** | 每 5 分钟后台静默运行 `agy -p "/quota" --output-format json`，通过 Win32 Job Object 隔离，无需 ConPTY，不调用模型、不消耗模型 Token，支持合并跨设备归档 | 本机已安装并登录 `agy` CLI 即自动同步 |
 | **DeepSeek (DS)** | **官方账户总余额 / 充值余额 / 赠送余额** | 调用官方 `GET https://api.deepseek.com/user/balance` | 自动继承 Windows 环境变量 `DEEPSEEK_API_KEY` 或 `~/.deepseek/config.json`，也可在设置弹窗填写 |
 
 ---
@@ -115,6 +117,7 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 ### 升级与隐私安全
 
 - **无损升级**：`npx` 方式重新执行安装命令（或 `git clone` 方式执行 `git pull` 后重启）即可升级程序代码，原有 `config.json` 与 `data/` 不会被覆盖。如果安装时托盘仍在运行，请退出托盘后重新执行安装命令，再启动托盘，以便清理旧的 Antigravity 辅助文件。
+- **Codex 账号匹配**。实时额度缺少账号标识时，程序会比对查询前后本机 `CODEX_HOME/auth.json`（默认 `~/.codex/auth.json`）中的 ChatGPT 账号标识。只有账号和套餐匹配时才用会话记录补齐缺失周期。身份无法确认时，该栏显示“待同步”。项目缓存仅保存账号摘要，不保存原始账号标识或登录凭据。
 - **隐私与边界**：仅监听 `127.0.0.1`，Key 永不在接口响应或日志中回显；跨设备归档异常与本地状态完全隔离，不破坏任何外部 CLI 配置或日志目录。
 
 ---
@@ -123,7 +126,9 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 
 ### Highlights
 
-- **Native Obsidian Bento Flyout (Windows WPF)**: Frameless dark smoked-glass panel with two-column quota tiles, smooth positioning, drag-and-drop, pin-on-top, and built-in Settings dialog.
+- **Plan detection**. The dashboard and capsule follow the reported Codex periods and enabled Antigravity windows. Leave each monthly amount blank for US reference prices, enter a custom amount to override it, or enter zero to disable subscription comparisons. Unpriced tiers have no automatic multiple. Older configurations with the previous $20 default switch to automatic pricing. Other valid amounts remain manual.
+
+- **Native Obsidian Bento Flyout (Windows WPF)**: Frameless dark smoked-glass panel with adaptive quota tiles, smooth positioning, drag-and-drop, pin-on-top, and built-in Settings dialog.
 - **Draggable Mini Capsule**: Compact single-row floating pill displaying live `GPT / AGY / DS` remaining percentages and balance at a glance.
 - **Tri-Arc AI Prism Tray Icon**: Supersampled transparent tray badge (Emerald/Cyan/Violet in normal state, Amber on warning, Crimson on critical/offline) with hover summary and low-quota balloon alerts.
 - **Zero-Dependency & Local Web Fallback**: Pure Node.js ESM (`>=18`) + Windows PowerShell/WPF + vanilla HTML/CSS/JS. No third-party npm packages required. Cross-platform web mode available via `--web`.
@@ -134,8 +139,8 @@ git clone https://github.com/JerryOu10124/ai-quota-monitor.git D:\ai-quota-monit
 
 | Provider | Displayed Metrics | Source | Zero-Config Support |
 | :--- | :--- | :--- | :--- |
-| **ChatGPT (Codex)** | **5-hour & Weekly remaining % + exact reset countdown** | Live `codex app-server` (`account/rateLimits/read`) query with automatic read-only fallback to `~/.codex/sessions` and `archived_sessions` | Works automatically once Codex Desktop or CLI is signed in locally |
-| **Antigravity (AGY)** | **5-hour & Weekly official remaining % + 3P weekly % + net tokens** | Background `agy -p "/quota" --output-format json` sync every 5 min with Win32 Job Object isolation and no ConPTY (zero model calls or tokens) + optional cross-device archive merge | Auto-syncs once `agy` CLI is signed in |
+| **ChatGPT (Codex)** | **Remaining percentage and reset time for each active period** | Live `codex app-server` (`account/rateLimits/read`) query with automatic read-only fallback to `~/.codex/sessions` and `archived_sessions` | Works automatically once Codex Desktop or CLI is signed in locally |
+| **Antigravity (AGY)** | **Active Gemini and 3P quota windows + net tokens** | Background `agy -p "/quota" --output-format json` sync every 5 min with Win32 Job Object isolation and no ConPTY (zero model calls or tokens) + optional cross-device archive merge | Auto-syncs once `agy` CLI is signed in |
 | **DeepSeek (DS)** | **Total / Topped-up / Granted balance** | Official `GET https://api.deepseek.com/user/balance` | Auto-inherits `DEEPSEEK_API_KEY` env var (including Windows User env) or `~/.deepseek/config.json`, or configure in Settings |
 
 ---

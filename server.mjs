@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getCodexBilling } from './lib/codex-billing.mjs';
+import { resolvePlan } from './lib/plans.mjs';
 import { getCodexStatus } from './lib/codex.mjs';
 import { getAntigravityStatus, syncOfficialAntigravityQuota } from './lib/antigravity.mjs';
 import { resolveDeepseekKey, getDeepseekStatus, invalidateDeepseekCache } from './lib/deepseek.mjs';
@@ -31,6 +32,8 @@ const newConfigFields = {
     return [...mods, key].join('+');
   }],
   pillHoverOpenFlyout: [false, value => typeof value === 'boolean' ? value : undefined],
+  codexAutoMonthly: [true, value => typeof value === 'boolean' ? value : undefined],
+  antigravityAutoMonthly: [true, value => typeof value === 'boolean' ? value : undefined],
   codexSubscriptionUsd: [20, value => Number.isFinite(value) && value >= 0 && value <= 10000 ? value : undefined],
   subscriptionUsd: [20, value => Number.isFinite(value) && value >= 0 && value <= 10000 ? value : undefined],
 };
@@ -75,6 +78,10 @@ function loadConfig() {
     return initial;
   }
   const merged = { ...example, ...saved, antigravity: { ...example.antigravity, ...saved.antigravity } };
+  // Previous releases always saved 20, even if the user never edited the field.
+  for (const [mode, amount] of [['codexAutoMonthly', 'codexSubscriptionUsd'], ['antigravityAutoMonthly', 'subscriptionUsd']]) {
+    if (!Object.hasOwn(saved, mode)) merged[mode] = !Number.isFinite(saved[amount]) || saved[amount] === 20 || saved[amount] < 0 || saved[amount] > 10000;
+  }
   if (!Object.prototype.hasOwnProperty.call(saved, 'pillDockEdge') &&
       Number.isFinite(saved?.pillX) && Number.isFinite(saved?.pillY)) {
     merged.pillDockEdge = 'none';
@@ -126,6 +133,8 @@ async function publicConfig(current) {
     hotkey: current.hotkey,
     pillHoverOpenFlyout: current.pillHoverOpenFlyout,
     codexSubscriptionUsd: current.codexSubscriptionUsd,
+    codexAutoMonthly: current.codexAutoMonthly,
+    antigravityAutoMonthly: current.antigravityAutoMonthly,
     subscriptionUsd: current.subscriptionUsd,
     antigravity: {
       dataDir, mergeCrossDevice, fiveHourCapUsd, weeklyCapUsd, fiveHourResetAnchor, weeklyResetAnchor,
@@ -148,15 +157,17 @@ async function status(targets = false, officialSnapshot) {
   const [codex, antigravity, deepseek] = await Promise.all([
     getCodexStatus(current, force('codex'), APP_ROOT),
     getAntigravityStatus(
-      { ...current.antigravity, subscriptionUsd: current.subscriptionUsd },
+      { ...current.antigravity, subscriptionUsd: current.subscriptionUsd, antigravityAutoMonthly: current.antigravityAutoMonthly },
       force('antigravity'), APP_ROOT, current.antigravityOfficialPollSec, officialSnapshot,
       current.codexWarnRemainingPct,
     ),
     getDeepseekStatus(current, force('deepseek'), APP_ROOT),
   ]);
+  const plan = resolvePlan('codex', codex.planType, current);
   return {
     updatedAt: localIsoTimestamp(), pinned, hostname: os.hostname(),
-    codex: { ...codex, billing: await getCodexBilling(current.codexSubscriptionUsd, antigravity.insights) },
+    codex: { ...codex, planLabel: plan.label, suggestedMonthlyUsd: plan.suggestedMonthlyUsd,
+      autoMonthly: plan.autoMonthly, billing: await getCodexBilling(plan.monthlyUsd, antigravity.insights) },
     antigravity, deepseek, config: await publicConfig(current),
   };
 }
@@ -187,6 +198,8 @@ async function readBody(request) {
 
 async function updateConfig(body) {
   const next = { ...config, antigravity: { ...config.antigravity } };
+  if ('codexSubscriptionUsd' in body && !('codexAutoMonthly' in body)) next.codexAutoMonthly = false;
+  if ('subscriptionUsd' in body && !('antigravityAutoMonthly' in body)) next.antigravityAutoMonthly = false;
   for (const [field, [, validate]] of Object.entries(newConfigFields)) {
     if (!Object.hasOwn(body, field)) continue;
     const value = validate(body[field]);

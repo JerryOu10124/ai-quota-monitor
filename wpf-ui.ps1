@@ -627,7 +627,7 @@ $script:QuotaSurfaceXaml
                         </Canvas>
                       </Viewbox>
                     <TextBlock Text="Codex" FontWeight="SemiBold" Foreground="#F7F7F8" FontSize="16" VerticalAlignment="Center"/>
-                      <TextBlock x:Name="CxPlanText" Text="PLUS" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="10.5" Foreground="#AAB8CF" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="CxPlanText" Text="未知套餐" MaxWidth="145" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="10.5" Foreground="#AAB8CF" Margin="7,1,0,0" VerticalAlignment="Center"/>
                   </StackPanel>
                 </DockPanel>
               </Button>
@@ -726,7 +726,7 @@ $script:QuotaSurfaceXaml
                         </Canvas>
                       </Viewbox>
                     <TextBlock Text="Antigravity" FontWeight="SemiBold" Foreground="#F7F7F8" FontSize="16" VerticalAlignment="Center"/>
-                      <TextBlock x:Name="AgPlanText" Text="PRO" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="10.5" Foreground="#AAB8CF" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                      <TextBlock x:Name="AgPlanText" Text="未知套餐" MaxWidth="145" TextTrimming="CharacterEllipsis" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="10.5" Foreground="#AAB8CF" Margin="7,1,0,0" VerticalAlignment="Center"/>
                   </StackPanel>
                 </DockPanel>
               </Button>
@@ -900,41 +900,32 @@ $script:QuotaSurfaceXaml
 
             <!-- ==================== VIEW 2: TRENDS ==================== -->
             <StackPanel x:Name="ViewTrends" Visibility="Collapsed">
-              <Grid Margin="0,0,0,0">
-                <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="6"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="6"/>
-                  <ColumnDefinition Width="*"/>
-                  <ColumnDefinition Width="6"/>
-                  <ColumnDefinition Width="*"/>
-                </Grid.ColumnDefinitions>
-                <Button x:Name="PoolBtnAgWk" Grid.Column="0" Style="{StaticResource PoolPickBtn}" BorderBrush="$($script:ProviderColors.Ag.Mark)" Background="$($script:ProviderColors.Ag.Panel)">
+              <UniformGrid Rows="1" Margin="-3,0">
+                <Button x:Name="PoolBtnAgWk" Margin="3,0" Style="{StaticResource PoolPickBtn}" BorderBrush="$($script:ProviderColors.Ag.Mark)" Background="$($script:ProviderColors.Ag.Panel)">
                   <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="Gemini 周" FontSize="10.5" Foreground="#B9C6DA" HorizontalAlignment="Center"/>
                     <TextBlock x:Name="PoolValAgWk" Text="--" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center"/>
                   </StackPanel>
                 </Button>
-                <Button x:Name="PoolBtnAg5h" Grid.Column="2" Style="{StaticResource PoolPickBtn}">
+                <Button x:Name="PoolBtnAg5h" Margin="3,0" Style="{StaticResource PoolPickBtn}">
                   <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="Gemini 5h" FontSize="10.5" Foreground="#B9C6DA" HorizontalAlignment="Center"/>
                     <TextBlock x:Name="PoolValAg5h" Text="--" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center"/>
                   </StackPanel>
                 </Button>
-                <Button x:Name="PoolBtnCx5h" Grid.Column="4" Style="{StaticResource PoolPickBtn}">
+                <Button x:Name="PoolBtnCx5h" Margin="3,0" Style="{StaticResource PoolPickBtn}">
                   <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="Codex 5h" FontSize="10.5" Foreground="#B9C6DA" HorizontalAlignment="Center"/>
                     <TextBlock x:Name="PoolValCx5h" Text="--" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center"/>
                   </StackPanel>
                 </Button>
-                <Button x:Name="PoolBtnCxWk" Grid.Column="6" Style="{StaticResource PoolPickBtn}">
+                <Button x:Name="PoolBtnCxWk" Margin="3,0" Style="{StaticResource PoolPickBtn}">
                   <StackPanel HorizontalAlignment="Center">
                     <TextBlock Text="Codex 周" FontSize="10.5" Foreground="#B9C6DA" HorizontalAlignment="Center"/>
                     <TextBlock x:Name="PoolValCxWk" Text="--" FontFamily="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI" FontSize="12" FontWeight="Bold" Foreground="#FFFFFF" HorizontalAlignment="Center"/>
                   </StackPanel>
                 </Button>
-              </Grid>
+              </UniformGrid>
 
               <!-- Burn-Down Chart Card -->
               <Border Style="{StaticResource CardBorder}">
@@ -1739,7 +1730,8 @@ $script:QuotaSurfaceXaml
         </StackPanel>
       </Grid>
 
-      <TextBlock Text="Codex 月费基准（美元，填 0 关闭倍数）" Margin="0,0,0,3"/>
+      <TextBlock Text="Codex 月费 ($) · 两项均可留空自动，填 0 关闭倍数" Margin="0,0,0,3"/>
+      <TextBlock x:Name="SetReference" FontSize="11" Foreground="#B9C6DA" Margin="0,0,0,3"/>
       <TextBox x:Name="SetCxSubUsd"/>
       <TextBlock Text="Antigravity 官方与备选上限" FontWeight="SemiBold" Foreground="#97CCFF" Margin="0,10,0,4"/>
       <Grid Margin="0,0,0,8">
@@ -1812,8 +1804,11 @@ $script:QuotaSurfaceXaml
     $clearDsChk.Visibility = if ($keySrc -eq 'config') { 'Visible' } else { 'Collapsed' }
     $dlg.FindName('SetDsLow').Text = [string]$cfg.deepseekLowBalance
     $dlg.FindName('SetCxWarn').Text = [string]$cfg.codexWarnRemainingPct
-    $dlg.FindName('SetCxSubUsd').Text = [string]$(if (Test-FiniteNumber $cfg.codexSubscriptionUsd) { $cfg.codexSubscriptionUsd } else { 20 })
-    $dlg.FindName('SetSubUsd').Text = [string]$(if (Test-FiniteNumber $cfg.subscriptionUsd) { $cfg.subscriptionUsd } else { 20 })
+    $dlg.FindName('SetCxSubUsd').Text = if (!$cfg.codexAutoMonthly) { [string]$cfg.codexSubscriptionUsd } else { '' }
+    $dlg.FindName('SetSubUsd').Text = if (!$cfg.antigravityAutoMonthly) { [string]$cfg.subscriptionUsd } else { '' }
+    $cxRef = Format-BillUsd $Status.codex.suggestedMonthlyUsd
+    $agRef = Format-BillUsd $Status.antigravity.suggestedMonthlyUsd
+    $dlg.FindName('SetReference').Text = "参考月费 · Codex $cxRef   Antigravity $agRef"
     $dlg.FindName('SetAg5hCap').Text = [string]$agCfg.fiveHourCapUsd
     $dlg.FindName('SetAgWkCap').Text = [string]$agCfg.weeklyCapUsd
     $dlg.FindName('SetAgMerge').IsChecked = [bool]$agCfg.mergeCrossDevice
@@ -1830,11 +1825,13 @@ $script:QuotaSurfaceXaml
     $dlg.FindName('SetCancel').add_Click($closeAction)
     $dlg.FindName('SetOpenWeb').add_Click({ Start-Process $BaseUrl })
     $dlg.FindName('SetSave').add_Click({
-        $dsLow = 0.0; $cxWarn = 0.0; $subUsd = 20.0; $cxSub = 20.0; $ag5Cap = 0.0; $agWCap = 0.0
+        $cxAuto = [string]::IsNullOrWhiteSpace($dlg.FindName('SetCxSubUsd').Text)
+        $agAuto = [string]::IsNullOrWhiteSpace($dlg.FindName('SetSubUsd').Text)
+        $dsLow = 0.0; $cxWarn = 0.0; $subUsd = [double]$cfg.subscriptionUsd; $cxSub = [double]$cfg.codexSubscriptionUsd; $ag5Cap = 0.0; $agWCap = 0.0
         if (-not [double]::TryParse($dlg.FindName('SetDsLow').Text, [ref]$dsLow) -or $dsLow -lt 0 -or
             -not [double]::TryParse($dlg.FindName('SetCxWarn').Text, [ref]$cxWarn) -or $cxWarn -lt 0 -or $cxWarn -gt 100 -or
-            -not [double]::TryParse($dlg.FindName('SetCxSubUsd').Text, [ref]$cxSub) -or $cxSub -lt 0 -or $cxSub -gt 10000 -or
-            -not [double]::TryParse($dlg.FindName('SetSubUsd').Text, [ref]$subUsd) -or $subUsd -lt 0 -or $subUsd -gt 10000 -or
+            (!$cxAuto -and ![double]::TryParse($dlg.FindName('SetCxSubUsd').Text, [ref]$cxSub)) -or !(Test-FiniteNumber $cxSub) -or $cxSub -lt 0 -or $cxSub -gt 10000 -or
+            (!$agAuto -and ![double]::TryParse($dlg.FindName('SetSubUsd').Text, [ref]$subUsd)) -or !(Test-FiniteNumber $subUsd) -or $subUsd -lt 0 -or $subUsd -gt 10000 -or
             -not [double]::TryParse($dlg.FindName('SetAg5hCap').Text, [ref]$ag5Cap) -or $ag5Cap -lt 0 -or
             -not [double]::TryParse($dlg.FindName('SetAgWkCap').Text, [ref]$agWCap) -or $agWCap -lt 0) {
             [System.Windows.MessageBox]::Show('请输入有效的非负数值（Codex 阈值为 0~100，月费为 0~10000）。', 'AI Quota Monitor') | Out-Null
@@ -1848,6 +1845,8 @@ $script:QuotaSurfaceXaml
         $payload = @{
             deepseekLowBalance = $dsLow
             codexWarnRemainingPct = $cxWarn
+            codexAutoMonthly = $cxAuto
+            antigravityAutoMonthly = $agAuto
             codexSubscriptionUsd = $cxSub
             subscriptionUsd = $subUsd
             hotkey = $hotkeyStr
@@ -1950,18 +1949,51 @@ function Set-PillEdgeGlowColor($pill, [string]$HexColor) {
     if ($led) { $led.Background = Convert-HexBrush $HexColor }
 }
 
+# Each provider can advertise one or both slots. Older snapshots have no activeWindows.
+function Get-QuotaPeriods($pool, [string]$prefix) {
+    $codex = $prefix -eq 'Cx'
+    $provider = if ($codex) { 'Codex' } else { 'Gemini' }
+    $keys = if ($codex) { 'primary','secondary' } else { 'fiveHour','weekly' }
+    foreach ($key in $keys) {
+        if ($null -ne $pool.activeWindows -and $key -notin $pool.activeWindows) { continue }
+        $short = $key -eq $keys[0]
+        $win = $pool.$key
+        $mins = if ($win.windowMinutes -gt 0) { [double]$win.windowMinutes } elseif ($short) { 300 } else { 10080 }
+        $period = if ($mins -eq 10080) { '每周' } elseif ($mins % 60) { "$mins 分钟" } else { "$($mins / 60) 小时" }
+        $compact = if ($mins -eq 10080) { '周' } elseif ($mins % 60) { "${mins}m" } else { "$($mins / 60)h" }
+        $slot = if ($short) { '5h' } else { 'Wk' }
+        $id = $provider.ToLowerInvariant() + $(if ($short) { '-5h' } else { '-weekly' })
+        @{
+            Id = $prefix + $slot; PoolId = $id; Key = $key; Prefix = $prefix; Slot = $slot
+            Provider = $provider; Win = $win; Compact = $compact; Period = $period
+            WindowMs = $mins * 60000.0; Threshold = $(if ($short) { 1.0 } else { 12.0 })
+        }
+    }
+}
+
+function Set-QuotaLayout($flyout, [string]$Prefix, [bool]$hasShort, [bool]$hasWeek) {
+    $t5 = $flyout.FindName("${Prefix}5hTile")
+    $tw = $flyout.FindName("${Prefix}WkTile")
+    $t5.Visibility = if ($hasShort) { 'Visible' } else { 'Collapsed' }
+    $tw.Visibility = if ($hasWeek) { 'Visible' } else { 'Collapsed' }
+    $flyout.FindName("${Prefix}5hCd").Parent.Visibility = $t5.Visibility
+    $flyout.FindName("${Prefix}WkCd").Parent.Visibility = $tw.Visibility
+    [System.Windows.Controls.Grid]::SetColumnSpan($t5, $(if ($hasShort -and !$hasWeek) { 3 } else { 1 }))
+    [System.Windows.Controls.Grid]::SetColumn($tw, $(if ($hasWeek -and !$hasShort) { 0 } else { 2 }))
+    [System.Windows.Controls.Grid]::SetColumnSpan($tw, $(if ($hasWeek -and !$hasShort) { 3 } else { 1 }))
+}
+
 function Get-IslandRisks($status, [long]$nowMs) {
     $cx = $status.codex
     $ag = $status.antigravity
     $warn = if ($null -ne $status.config.codexWarnRemainingPct) { $status.config.codexWarnRemainingPct } else { 20 }
-    foreach ($item in @(
-        @{ Id='Cx5h'; Source=$cx; Window=$cx.primary; Label='Codex 5 小时'; Minutes=60 },
-        @{ Id='CxWk'; Source=$cx; Window=$cx.secondary; Label='Codex 每周'; Minutes=720 },
-        @{ Id='Ag5h'; Source=$ag; Window=$ag.fiveHour; Label='Gemini 5 小时'; Minutes=60 },
-        @{ Id='AgWk'; Source=$ag; Window=$ag.weekly; Label='Gemini 每周'; Minutes=720 }
-    )) {
-        $w = $item.Window
-        if ($item.Source.status -ne 'ok' -or $w.quotaSource -eq 'tokens' -or
+    $active = @(Get-QuotaPeriods $cx 'Cx') + @(Get-QuotaPeriods $ag 'Ag')
+    foreach ($item in $active) {
+        $w = $item.Win
+        $source = if ($item.Prefix -eq 'Cx') { $cx } else { $ag }
+        $item.Label = $item.Provider + ' ' + $item.Period
+        $item.Minutes = $item.Threshold * 60
+        if ($source.status -ne 'ok' -or $w.quotaSource -eq 'tokens' -or
             (Test-WindowExpired $w $nowMs) -or -not (Test-FiniteNumber $w.remainingPercent)) { continue }
         $pace = Resolve-WpfPacingState $w $nowMs
         $minutes = ($pace.EtaMs - $nowMs) / 60000.0
@@ -2007,10 +2039,16 @@ function Get-PillToneHex([double]$remPct, [double]$warnPct, [string]$normal) {
     return $normal
 }
 
-function Set-PillSegment($pill, [string]$Prefix, [string]$Key, [string]$Label, $Info, [double]$WarnPct) {
+function Set-PillSegment($pill, [string]$Prefix, [string]$Key, [string]$Label, $Info, [double]$WarnPct, [bool]$Single=$false, [bool]$Visible=$true) {
     $arc = $pill.FindName("Pill$Prefix${Key}Arc")
-    if (-not $arc) { return }
-    if ($Key -eq '5h') { $start = -138.0; $sweep = 96.0 } else { $start = 180.0; $sweep = -180.0 }
+    $bg = $pill.FindName("Pill$Prefix${Key}Bg")
+    $arc.Visibility = if ($Visible) { 'Visible' } else { 'Collapsed' }
+    $bg.Visibility = $arc.Visibility
+    if (!$Visible) { return }
+    if ($Single) { $start = -90.0; $sweep = 360.0 }
+    elseif ($Key -eq '5h') { $start = -138.0; $sweep = 96.0 }
+    else { $start = 180.0; $sweep = -180.0 }
+    Set-ArcGaugePath $bg 100.0 13.0 13.0 10.2 $start $sweep
     if ($Info -and $Info.State -eq 'ok') { $pct = [double]$Info.Rem; $col = Get-PillToneHex $pct $WarnPct $script:ProviderColors[$Prefix].Mark; $tip = ("$Label · 剩余 {0:0}%" -f $pct) }
     elseif ($Info -and $Info.State -eq 'expired') { $pct = [double]$Info.Rem; $col = '#484848'; $tip = "$Label · 已重置 · 待同步" }
     else { $pct = 0.0; $col = '#484848'; $tip = "$Label · 暂无数据" }
@@ -2325,32 +2363,36 @@ function Update-BurnDownChart($flyout, $Status, [long]$nowMs) {
     $canvas.Children.Clear()
 
     $ag = $Status.antigravity; $cx = $Status.codex
-    foreach ($pair in @(
-        @{ Name = 'PoolValAgWk'; Win = $(if ($ag) { $ag.weekly } else { $null }) },
-        @{ Name = 'PoolValAg5h'; Win = $(if ($ag) { $ag.fiveHour } else { $null }) },
-        @{ Name = 'PoolValCx5h'; Win = $(if ($cx) { $cx.primary } else { $null }) },
-        @{ Name = 'PoolValCxWk'; Win = $(if ($cx) { $cx.secondary } else { $null }) }
-    )) {
-        $tb = $flyout.FindName($pair.Name)
-        if (-not $tb) { continue }
-        $w = $pair.Win
-        if ($w -and (Test-FiniteNumber $w.remainingPercent) -and -not (Test-WindowExpired $w $nowMs)) {
-            $tb.Text = ('{0:0.0}%' -f [double]$w.remainingPercent)
-        } else {
-            $tb.Text = '--'
-        }
+    $pools = @{}
+    foreach ($entry in (@(Get-QuotaPeriods $ag 'Ag') + @(Get-QuotaPeriods $cx 'Cx'))) {
+        $pools[$entry.Id] = $entry
     }
-
-    $poolId = if ($flyout.Tag -is [hashtable] -and $flyout.Tag.ActivePool) { [string]$flyout.Tag.ActivePool } else { 'gemini-weekly' }
-    $meta = switch ($poolId) {
-        'gemini-5h'    { @{ Title = 'Gemini 5h 配额燃尽预测'; Win = $(if ($ag) { $ag.fiveHour } else { $null }); Accent = $script:ProviderColors.Ag.Mark } }
-        'codex-5h'     { @{ Title = 'Codex 5h 配额燃尽预测'; Win = $(if ($cx) { $cx.primary } else { $null }); Accent = $script:ProviderColors.Cx.Mark } }
-        'codex-weekly' { @{ Title = 'Codex 每周配额燃尽预测'; Win = $(if ($cx) { $cx.secondary } else { $null }); Accent = $script:ProviderColors.Cx.Mark } }
-        default        { @{ Title = 'Gemini 每周配额燃尽预测'; Win = $(if ($ag) { $ag.weekly } else { $null }); Accent = $script:ProviderColors.Ag.Mark } }
+    $visible = @()
+    foreach ($id in 'AgWk','Ag5h','Cx5h','CxWk') {
+        $btn = $flyout.FindName('PoolBtn' + $id)
+        $entry = $pools[$id]
+        $btn.Visibility = if ($entry) { 'Visible' } else { 'Collapsed' }
+        if (!$entry) { continue }
+        $visible += $entry
+        $tb = $flyout.FindName('PoolVal' + $id)
+        $tb.Parent.Children[0].Text = $entry.Provider + ' ' + $entry.Compact
+        $w = $entry.Win
+        $tb.Text = if ($w -and (Test-FiniteNumber $w.remainingPercent) -and -not (Test-WindowExpired $w $nowMs)) {
+            '{0:0.0}%' -f [double]$w.remainingPercent
+        } else { '--' }
     }
-    $win = $meta.Win
-    $accent = $meta.Accent
-    $flyout.FindName('ChartTitle').Text = $meta.Title
+    $poolId = [string]$flyout.Tag.ActivePool
+    $selected = $visible | Where-Object { $_.PoolId -eq $poolId }
+    if (!$selected -and $visible.Count) {
+        $selected = $visible | Where-Object { $_.PoolId.Split('-')[0] -eq $poolId.Split('-')[0] } | Select-Object -First 1
+        if (!$selected) { $selected = $visible[0] }
+        Set-TrendsSelectedPool $flyout $selected.PoolId
+    }
+    $win = $selected.Win
+    $accent = if ($selected) { $script:ProviderColors[$selected.Prefix].Mark } else { '#FFFFFF' }
+    $flyout.FindName('ChartTitle').Text = if ($selected) {
+        "$($selected.Provider) $($selected.Compact) 配额燃尽预测"
+    } else { '配额燃尽预测' }
 
     $badge = $flyout.FindName('ChartBadge')
     $badgeTxt = $flyout.FindName('ChartBadgeText')
@@ -2517,13 +2559,10 @@ function Update-ResetTimeline($flyout, $Status, [long]$nowMs, [double]$warnPct) 
     $panel.Children.Clear()
     $ag = $Status.antigravity; $cx = $Status.codex
     $items = @()
-    $candidates = @(
-        @{ Label = 'Codex 5h';  Win = $(if ($cx) { $cx.primary } else { $null });   WindowMs = 5 * 3600000.0; Color = $script:ProviderColors.Cx.Mark },
-        @{ Label = 'Gemini 5h'; Win = $(if ($ag) { $ag.fiveHour } else { $null }); WindowMs = 5 * 3600000.0; Color = $script:ProviderColors.Ag.Mark },
-        @{ Label = 'Codex 周';  Win = $(if ($cx) { $cx.secondary } else { $null }); WindowMs = 7 * 86400000.0; Color = $script:ProviderColors.Cx.Mark },
-        @{ Label = 'Gemini 周'; Win = $(if ($ag) { $ag.weekly } else { $null });   WindowMs = 7 * 86400000.0; Color = $script:ProviderColors.Ag.Mark }
-    )
+    $candidates = @(Get-QuotaPeriods $cx 'Cx') + @(Get-QuotaPeriods $ag 'Ag')
     foreach ($c in $candidates) {
+        $c.Label = $c.Provider + ' ' + $c.Compact
+        $c.Color = $script:ProviderColors[$c.Prefix].Mark
         $w = $c.Win
         if (-not $w) { continue }
         $hasReset = Test-ValidTimestamp $w.resetsAt
@@ -2538,15 +2577,17 @@ function Update-ResetTimeline($flyout, $Status, [long]$nowMs, [double]$warnPct) 
         $timeTxt = if ($exp) { '已重置 · 待同步' } elseif ($hasReset) { (Format-CountdownText $w.resetsAt $nowMs) + ' 后' } else { '待机 / 未知' }
         $items += [pscustomobject]@{ Label = $c.Label; Progress = $progressPct; Color = $col; Time = $timeTxt; Sort = $sortKey }
     }
-    $tpw = if ($ag -and $ag.thirdParty) { $ag.thirdParty.weekly } else { $null }
-    if ($tpw -and (Test-FiniteNumber $tpw.remainingPercent)) {
+    foreach ($third in (Get-QuotaPeriods $ag.thirdParty 'Tp')) {
+        $tpw = $third.Win
+        if (!(Test-FiniteNumber $tpw.remainingPercent)) { continue }
         $hasR = Test-ValidTimestamp $tpw.resetsAt
-        $exp = Test-WindowExpired $tpw $nowMs
+        $standby = !$hasR -and $tpw.remainingPercent -ge 100
+        $exp = !$standby -and (Test-WindowExpired $tpw $nowMs)
         $items += [pscustomobject]@{
-            Label = '3P 共享池'
-            Progress = if ($hasR -and -not $exp) { [math]::Max(0.0, [math]::Min(100.0, 100.0 * (1 - ($tpw.resetsAt - $nowMs) / 604800000.0))) } else { 0.0 }
+            Label = '3P ' + $third.Compact
+            Progress = if ($hasR -and -not $exp) { [math]::Max(0.0, [math]::Min(100.0, 100.0 * (1 - ($tpw.resetsAt - $nowMs) / $third.WindowMs))) } else { 0.0 }
             Color = $script:ProviderColors.Ag.Mark
-            Time = if ($exp) { '已重置 · 待同步' } elseif ($hasR) { (Format-CountdownText $tpw.resetsAt $nowMs) + ' 后' } else { ('{0:0}% 待机' -f [double]$tpw.remainingPercent) }
+            Time = if ($exp) { '已重置 · 待同步' } elseif ($hasR) { (Format-CountdownText $tpw.resetsAt $nowMs) + ' 后' } elseif ($standby) { '100% 待机' } else { '重置未知' }
             Sort = if ($hasR -and -not $exp) { [double]$tpw.resetsAt } else { 9e18 }
         }
     }
@@ -2666,8 +2707,12 @@ function Update-ProviderBill($flyout, $status) {
     $bill = if ($codex) { $status.codex.billing } else { $status.antigravity.billing }
     $m = $bill.month
     $flyout.FindName('BillCost').Text = Format-BillUsd $m.costUsd
-    $flyout.FindName('BillMultiple').Text = Format-BillMultiple $m.roiMultiple
-    $flyout.FindName('BillBaseline').Text = '月费基准 ' + (Format-BillUsd $bill.monthlyUsd)
+    $flyout.FindName('BillMultiple').Text = Format-BillMultiple $m.roiMultiple '月费'
+    $source = if ($codex) { $status.codex } else { $status.antigravity }
+    $flyout.FindName('BillBaseline').Text = if ($source.autoMonthly -and $null -eq $source.suggestedMonthlyUsd) { '暂无月费参考' }
+        elseif ($source.autoMonthly) { '参考月费 ' + (Format-BillUsd $bill.monthlyUsd) }
+        elseif ($bill.monthlyUsd -eq 0) { '已关闭倍数' }
+        else { '实付月费 ' + (Format-BillUsd $bill.monthlyUsd) }
     $flyout.FindName('BillHit').Text = if (Test-FiniteNumber $m.cacheHitRatePct) { '{0:0.0}%' -f $m.cacheHitRatePct } else { '—' }
     $flyout.FindName('BillSaved').Text = '缓存节省 ' + (Format-BillUsd $m.savingsUsd)
     $flyout.FindName('BillReads').Text = '缓存读取 ' + (Format-CompactTokens $m.cached)
@@ -2700,8 +2745,8 @@ function Format-BillUsd($value) {
     return '$' + ('{0:0.00}' -f $value)
 }
 
-function Format-BillMultiple($value) {
-    if (Test-FiniteNumber $value) { return ('{0:0.##}× 同期订阅费' -f $value) }
+function Format-BillMultiple($value, $basis = '同期订阅费') {
+    if (Test-FiniteNumber $value) { return ('{0:0.##}× {1}' -f $value, $basis) }
     return '未折算倍数'
 }
 
@@ -2836,38 +2881,50 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
 
     # --- DISPATCH HAIRLINE ---
     $cx = $Status.codex; $ag = $Status.antigravity; $ds = $Status.deepseek
+    $cxPeriods = @(Get-QuotaPeriods $cx 'Cx')
+    $agPeriods = @(Get-QuotaPeriods $ag 'Ag')
+    $tpPeriods = @(Get-QuotaPeriods $ag.thirdParty 'Tp')
+    Set-QuotaLayout $flyout 'Cx' ($cxPeriods.Slot -contains '5h') ($cxPeriods.Slot -contains 'Wk')
+    Set-QuotaLayout $flyout 'Ag' ($agPeriods.Slot -contains '5h') ($agPeriods.Slot -contains 'Wk')
+    $flyout.FindName('Ag3pSummaryText').Parent.Visibility = if ($tpPeriods.Count) { 'Visible' } else { 'Collapsed' }
+    $flyout.FindName('CxPlanText').Text = if ($cx.planLabel) { $cx.planLabel } elseif ($cx.planType) { ([string]$cx.planType).ToUpperInvariant() } else { '未知套餐' }
+    $flyout.FindName('AgPlanText').Text = if ($ag.planLabel) { $ag.planLabel } elseif ($ag.planTier) { ([string]$ag.planTier -replace '^Google\s+(?:AI\s+)?', '').ToUpperInvariant() } else { '未知套餐' }
+    foreach ($prefix in 'Cx','Ag') {
+        $planText = $flyout.FindName($prefix + 'PlanText')
+        $planText.ToolTip = $planText.Text
+    }
+    foreach ($entry in ($cxPeriods + $agPeriods)) {
+        $pool = if ($entry.Prefix -eq 'Cx') { $cx } else { $ag }
+        if ($pool.status -ne 'ok') {
+            $flyout.FindName($entry.Id + 'Label').Text = $entry.Period + '剩余'
+            $flyout.FindName($entry.Id + 'Tile').ToolTip = $null
+            $flyout.FindName($entry.Id + 'Cd').Parent.Children[0].Text = $entry.Period
+            $flyout.FindName($entry.Prefix + 'Age').Text = ''
+        }
+    }
     $poolEligible = {
-        param([string]$name, $w5, $wWk, [bool]$requireOfficial)
-        if (-not $w5 -or -not $wWk) { return $null }
-        if ($requireOfficial -and ($w5.quotaSource -ne 'official' -or $wWk.quotaSource -ne 'official')) { return $null }
-        if (-not (Test-FiniteNumber $w5.remainingPercent) -or -not (Test-FiniteNumber $wWk.remainingPercent)) { return $null }
-        if ((Test-WindowExpired $w5 $nowMs) -or (Test-WindowExpired $wWk $nowMs)) { return $null }
-        $r5 = [double]$w5.remainingPercent; $rW = [double]$wWk.remainingPercent
-        if ($r5 -le 10.0 -or $rW -le 10.0) { return $null }
-        foreach ($win in $w5, $wWk) {
-            $ps = Resolve-WpfPacingState $win $nowMs
-            if ($ps.Kind -in @('exhausted', 'will_exhaust', 'expired')) { return $null }
+        param([string]$name, $periods, [bool]$requireOfficial)
+        if (!$periods.Count) { return }
+        $score = 100.0
+        $parts = @()
+        foreach ($p in $periods) {
+            $win = $p.Win
+            if ($requireOfficial -and $win.quotaSource -ne 'official') { return }
+            if (-not (Test-FiniteNumber $win.remainingPercent) -or (Test-WindowExpired $win $nowMs)) { return }
+            $rem = [double]$win.remainingPercent
+            if ($rem -le 10 -or (Resolve-WpfPacingState $win $nowMs).Kind -in @('exhausted', 'will_exhaust', 'expired')) { return }
+            $score = [math]::Min($score, $rem)
+            $parts += ('{0} {1:0}%' -f $p.Compact, $rem)
         }
-        return [pscustomobject]@{
-            Name  = $name
-            Score = [math]::Min($r5, $rW)
-            Rem5h = $r5
-            Desc  = ("5h {0:0}% / 周 {1:0}%" -f $r5, $rW)
+        [pscustomobject]@{ Name=$name; Score=$score; Rem5h=$periods[0].Win.remainingPercent; Desc=($parts -join ' / ') }
+    }
+    $pools = @(
+        if ($cx.status -eq 'ok') { & $poolEligible 'Codex' $cxPeriods $false }
+        if ($ag.status -eq 'ok') {
+            & $poolEligible 'Gemini' $agPeriods $true
+            & $poolEligible '3P 共享' $tpPeriods $false
         }
-    }
-    $pools = @()
-    if ($cx -and $cx.status -eq 'ok') {
-        $p = & $poolEligible 'Codex' $cx.primary $cx.secondary $false
-        if ($p) { $pools += $p }
-    }
-    if ($ag -and $ag.status -eq 'ok') {
-        $p = & $poolEligible 'Gemini' $ag.fiveHour $ag.weekly $true
-        if ($p) { $pools += $p }
-        $tp5 = if ($ag.thirdParty) { $ag.thirdParty.fiveHour } else { $null }
-        $tpw = if ($ag.thirdParty) { $ag.thirdParty.weekly } else { $null }
-        $p = & $poolEligible '3P 共享' $tp5 $tpw $false
-        if ($p) { $pools += $p }
-    }
+    )
     if ($pools.Count -gt 0) {
         $best = $pools | Sort-Object @{Expression='Score';Descending=$true}, @{Expression='Rem5h';Descending=$true} | Select-Object -First 1
         $flyout.FindName('DispatchRecTag').Text = '余量优先'
@@ -2895,9 +2952,7 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
     $cxDotColor = '#6B6B6B'; $cxMinRem = $null
     $cxTag = $flyout.FindName('CxSourceTag'); $cxTagTxt = $flyout.FindName('CxSourceText')
     if ($cx -and $cx.status -eq 'ok') {
-        $cxPlan = if ($cx.planType) { ([string]$cx.planType).ToUpper() } else { 'PLUS' }
         $cxAge = if (Test-ValidTimestamp $cx.snapshotAt) { Format-PastAge $cx.snapshotAt $nowMs } else { '' }
-        $flyout.FindName('CxPlanText').Text = $cxPlan
         $flyout.FindName('CxAge').Text = $(if ($cxAge) { "$cxAge 更新" } else { '配额快照' })
         if ($cx.source -eq 'live') {
             $cxTag.Visibility = [System.Windows.Visibility]::Collapsed
@@ -2907,16 +2962,18 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
         }
 
         $cxMins = @()
-        foreach ($w in @(
-            @{ Obj = $cx.primary;   Val = 'Cx5hVal'; Fill = 'Cx5hFillCol'; RemC = 'Cx5hRemCol'; Bar = 'Cx5hBar'; Tile = 'Cx5hTile'; Seg = 'Cx5h'; Cd = 'Cx5hCd'; Pace = 'Cx5hPace' },
-            @{ Obj = $cx.secondary; Val = 'CxWkVal'; Fill = 'CxWkFillCol'; RemC = 'CxWkRemCol'; Bar = 'CxWkBar'; Tile = 'CxWkTile'; Seg = 'CxWk'; Cd = 'CxWkCd'; Pace = 'CxWkPace' }
-        )) {
-            $obj = $w.Obj
-            $valEl = $flyout.FindName($w.Val)
-            $tileEl = $flyout.FindName($w.Tile)
-            $period = if ($tileEl.Name -like '*5h*') { '5 小时' } else { '每周' }
+        foreach ($entry in $cxPeriods) {
+            $id = $entry.Id
+            $w = @{ Fill=$id+'FillCol'; RemC=$id+'RemCol'; Bar=$id+'Bar'; Seg=$id; Cd=$id+'Cd'; Pace=$id+'Pace' }
+            $obj = $entry.Win
+            $valEl = $flyout.FindName($id + 'Val')
+            $tileEl = $flyout.FindName($id + 'Tile')
+            $period = $entry.Period
+            $flyout.FindName($w.Cd).Parent.Children[0].Text = $period
             $label = $flyout.FindName($tileEl.Name.Replace('Tile','Label'))
-            $label.Text = if (Test-WindowExpired $obj $nowMs) { "$period · 待同步" } else { "$($period)剩余" }
+            $label.Text = if (Test-WindowExpired $obj $nowMs) { "$period · 待同步" }
+                elseif ($cxPeriods.Count -eq 1 -and (Test-ValidTimestamp $obj.resetsAt)) { "$($period)剩余 · $(Format-ResetStamp $obj.resetsAt) 重置" }
+                else { "$($period)剩余" }
             $fillC = $flyout.FindName($w.Fill); $remC = $flyout.FindName($w.RemC); $barEl = $flyout.FindName($w.Bar)
             if ($null -eq $obj -or -not (Test-FiniteNumber $obj.remainingPercent)) {
                 $valEl.Text = '--'; $valEl.Foreground = Convert-HexBrush '#AAB8CF'
@@ -2968,30 +3025,33 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
         $fh = $ag.fiveHour; $wk = $ag.weekly
         $fhOff = ($fh.quotaSource -eq 'official') -and (-not (Test-WindowExpired $fh $nowMs))
         $wkOff = ($wk.quotaSource -eq 'official') -and (-not (Test-WindowExpired $wk $nowMs))
-        if ($fhOff -and $wkOff) {
+        if (($fhOff -and $wkOff) -or ($agPeriods.Count -eq 1 -and $fhOff -and $agPeriods[0].Slot -eq '5h')) {
             $agTag.Visibility = [System.Windows.Visibility]::Collapsed
         } else {
             $agTag.Visibility = [System.Windows.Visibility]::Visible
-            if ($fh.officialDisabled -and $wkOff) { Set-SourcePillStyle $agTag $agTagTxt '官方周额度' 'muted' }
+            if (!$agPeriods.Count) { Set-SourcePillStyle $agTag $agTagTxt '未启用 Gemini 额度' 'muted' }
+            elseif (($fh.officialDisabled -or $agPeriods.Count -eq 1) -and $wkOff) { Set-SourcePillStyle $agTag $agTagTxt '官方周额度' 'muted' }
             elseif ($fhOff -or $wkOff) { Set-SourcePillStyle $agTag $agTagTxt '混合回退' 'warn' }
             elseif ($ag.officialStale) { Set-SourcePillStyle $agTag $agTagTxt '官方待刷新' 'warn' }
             else { Set-SourcePillStyle $agTag $agTagTxt '本地统计' 'muted' }
         }
-        $agTier = if ($ag.planTier) { ([string]$ag.planTier) -replace '^Google\s+(?:AI\s+)?', '' } else { 'Pro' }
         $agAge = if (Test-ValidTimestamp $ag.officialSnapshotAt) { Format-PastAge $ag.officialSnapshotAt $nowMs } else { '' }
-        $flyout.FindName('AgPlanText').Text = $agTier
         $flyout.FindName('AgAge').Text = $(if ($agAge) { "官方快照 · $agAge" } else { '官方额度' })
 
         $agMins = @()
-        foreach ($aw in @(
-            @{ Win = $fh; Val = 'Ag5hVal'; Fill = 'Ag5hFillCol'; RemC = 'Ag5hRemCol'; Bar = 'Ag5hBar'; Tile = 'Ag5hTile'; Seg = 'Ag5h'; Cd = 'Ag5hCd'; Pace = 'Ag5hPace' },
-            @{ Win = $wk; Val = 'AgWkVal'; Fill = 'AgWkFillCol'; RemC = 'AgWkRemCol'; Bar = 'AgWkBar'; Tile = 'AgWkTile'; Seg = 'AgWk'; Cd = 'AgWkCd'; Pace = 'AgWkPace' }
-        )) {
-            $win = $aw.Win; $valEl = $flyout.FindName($aw.Val); $tileEl = $flyout.FindName($aw.Tile)
-            $period = if ($tileEl.Name -like '*5h*') { '5 小时' } else { '每周' }
+        foreach ($entry in $agPeriods) {
+            $id = $entry.Id
+            $aw = @{ Fill=$id+'FillCol'; RemC=$id+'RemCol'; Bar=$id+'Bar'; Seg=$id; Cd=$id+'Cd'; Pace=$id+'Pace' }
+            $win = $entry.Win
+            $valEl = $flyout.FindName($id + 'Val')
+            $tileEl = $flyout.FindName($id + 'Tile')
+            $period = $entry.Period
             $isToken = $win -and ($win.quotaSource -eq "tokens" -or -not (Test-FiniteNumber $win.remainingPercent))
             $label = $flyout.FindName($tileEl.Name.Replace('Tile','Label'))
-            $label.Text = if ($isToken) { "$period · 本地 Token" } elseif (Test-WindowExpired $win $nowMs) { "$period · 待同步" } else { "$($period)剩余" }
+            $label.Text = if ($isToken) { "$period · 本地 Token" }
+                elseif (Test-WindowExpired $win $nowMs) { "$period · 待同步" }
+                elseif ($agPeriods.Count -eq 1 -and (Test-ValidTimestamp $win.resetsAt)) { "$($period)剩余 · $(Format-ResetStamp $win.resetsAt) 重置" }
+                else { "$($period)剩余" }
             $pending = $flyout.FindName($aw.Seg + 'Pending')
             $pending.Visibility = if ($isToken) { 'Visible' } else { 'Collapsed' }
             $pending.Text = if ($win.officialDisabled) { '官方未启用该窗口' } else { '额度待同步' }
@@ -3034,11 +3094,11 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
         $tp5 = if ($ag.thirdParty) { $ag.thirdParty.fiveHour } else { $null }
         $tpw = if ($ag.thirdParty) { $ag.thirdParty.weekly } else { $null }
         $tpParts = @()
-        if ($tp5 -and (Test-FiniteNumber $tp5.remainingPercent)) {
+        if ($tpPeriods.Slot -contains '5h' -and $tp5 -and (Test-FiniteNumber $tp5.remainingPercent)) {
             $r5 = [double]$tp5.remainingPercent
             $tpParts += if ($r5 -ge 100.0 -and -not (Test-ValidTimestamp $tp5.resetsAt)) { '5h 待机' } elseif (Test-WindowExpired $tp5 $nowMs) { '5h 待同步' } else { ('5h {0:0}%' -f $r5) }
         }
-        if ($tpw -and (Test-FiniteNumber $tpw.remainingPercent)) {
+        if ($tpPeriods.Slot -contains 'Wk' -and $tpw -and (Test-FiniteNumber $tpw.remainingPercent)) {
             $rw = [double]$tpw.remainingPercent
             $tpParts += if (Test-WindowExpired $tpw $nowMs) { '周 待同步' } else { ('周 {0:0}%' -f $rw) }
         }
@@ -3157,12 +3217,18 @@ function Update-WpfViews($flyout, $pill, $Status, [long]$nowMsOverride = 0) {
         $pill.FindName('PillDsHit').ToolTip = $pillDsTip
 
         foreach ($prefix in 'Cx','Ag') {
-            $short = $pillSegs[$prefix + '5h']
-            $week = $pillSegs[$prefix + 'Wk']
-            $shortTip = Set-PillSegment $pill $prefix '5h' '5 小时限额' $short $warnPct
-            $weekTip = Set-PillSegment $pill $prefix 'Wk' '每周限额' $week $warnPct
-            $pill.FindName("Pill${prefix}Hit").ToolTip = "$shortTip`n$weekTip"
-            $pill.FindName("Pill$($prefix)Period").Text = if ($week.State -eq 'ok' -and ($short.State -ne 'ok' -or $week.Rem -lt $short.Rem)) { '周' } elseif ($short.State -eq 'ok') { '5h' } else { '' }
+            $periods = if ($prefix -eq 'Cx') { ,$cxPeriods } else { ,$agPeriods }
+            $limiting = $null
+            $tips = foreach ($key in '5h','Wk') {
+                $entry = $periods | Where-Object { $_.Slot -eq $key }
+                $info = $pillSegs[$prefix + $key]
+                Set-PillSegment $pill $prefix $key ($entry.Period + '限额') $info $warnPct ($periods.Count -eq 1) ($null -ne $entry)
+                if ($entry -and $info.State -eq 'ok' -and (!$limiting -or $info.Rem -lt $limiting.Rem)) {
+                    $limiting = @{ Rem=$info.Rem; Text=$entry.Compact }
+                }
+            }
+            $pill.FindName("Pill${prefix}Hit").ToolTip = if ($tips) { $tips -join "`n" } else { '暂无可用额度' }
+            $pill.FindName("Pill${prefix}Period").Text = [string]$limiting.Text
         }
         Set-PillLedSegments $pill $script:ProviderColors.Cx.Mark $script:ProviderColors.Ag.Mark $script:ProviderColors.Ds.Mark
     }
@@ -3193,13 +3259,11 @@ function Update-WpfCountdowns($flyout, $Status, [long]$nowMsOverride = 0, [switc
             Set-PaceBlock $pEl $win $showCap $nowMs
         }
     }
-    if ($Status.codex -and $Status.codex.status -eq 'ok') {
-        . $refreshWin 'Cx5hCd' 'Cx5hPace' $Status.codex.primary $false
-        . $refreshWin 'CxWkCd' 'CxWkPace' $Status.codex.secondary $false
-    }
-    if ($Status.antigravity -and $Status.antigravity.status -eq 'ok') {
-        . $refreshWin 'Ag5hCd' 'Ag5hPace' $Status.antigravity.fiveHour $true
-        . $refreshWin 'AgWkCd' 'AgWkPace' $Status.antigravity.weekly $true
+    foreach ($entry in (@(Get-QuotaPeriods $Status.codex 'Cx') + @(Get-QuotaPeriods $Status.antigravity 'Ag'))) {
+        $pool = if ($entry.Prefix -eq 'Cx') { $Status.codex } else { $Status.antigravity }
+        if ($pool.status -eq 'ok') {
+            . $refreshWin ($entry.Id + 'Cd') ($entry.Id + 'Pace') $entry.Win ($entry.Prefix -eq 'Ag')
+        }
     }
     $warnPct = if ($Status.config -and $null -ne $Status.config.codexWarnRemainingPct) { [double]$Status.config.codexWarnRemainingPct } else { 20.0 }
     if ($flyout.Tag -is [hashtable] -and $flyout.Tag.ActiveTab -eq 'trends') {
